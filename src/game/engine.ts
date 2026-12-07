@@ -64,6 +64,9 @@ export interface DebugGameHook {
   resume: () => void;
   startReplay: () => void;
   exitReplay: () => void;
+  enterPhotoMode: () => void;
+  exitPhotoMode: () => void;
+  captureScreenshot: () => string | null;
   setSeed: (seed: number) => void;
   getState: () => DebugGameState;
 }
@@ -149,6 +152,7 @@ export class StriderGameEngine {
   private replayPaused = false;
   private replaySpeed = 1;
   private replayCameraPreset: ReplayCameraPreset = 'auto';
+  private replayPhotoMode = false;
   private replaySourcePhase: 'victory' | 'gameover' = 'victory';
   private readonly replaySample: ReplayCarSample = createReplayCarSample();
 
@@ -330,9 +334,28 @@ export class StriderGameEngine {
         onToggleGhost: () => this.toggleGhost(),
         onExitReplay: () => this.exitReplay(),
         onToggleReplayPause: () => this.toggleReplayPause(),
-        onCameraDrag: (dx, dy) => this.cameraRig.addDragDelta(dx, dy),
+        onExitPhotoMode: () => this.exitPhotoMode(),
+        onCapturePhoto: () => {
+          this.captureScreenshot();
+        },
+        onCameraDrag: (dx, dy) => {
+          if (
+            this.phase === 'replay' &&
+            this.replayPhotoMode &&
+            this.replayCameraPreset !== 'chase'
+          ) {
+            this.cameraRig.syncOrbitFromCurrentPose(
+              this.replaySample.x,
+              this.replaySample.y,
+              this.replaySample.z,
+            );
+            this.replayCameraPreset = 'chase';
+          }
+          this.cameraRig.addDragDelta(dx, dy);
+        },
         onUnlockAudio: () => this.audio.unlock(),
       },
+      () => this.replayPhotoMode,
     );
 
     // 8. Pooled InstancedMesh particles
@@ -386,6 +409,9 @@ export class StriderGameEngine {
       resume: () => this.resumeGame(),
       startReplay: () => this.startReplay(),
       exitReplay: () => this.exitReplay(),
+      enterPhotoMode: () => this.enterPhotoMode(),
+      exitPhotoMode: () => this.exitPhotoMode(),
+      captureScreenshot: () => this.captureScreenshot(),
       setSeed: (seed: number) => this.setSeed(seed),
       getState: () => ({
         phase: this.phase,
@@ -591,6 +617,7 @@ export class StriderGameEngine {
     this.replayPaused = false;
     this.replaySpeed = 1;
     this.replayCameraPreset = 'auto';
+    this.replayPhotoMode = false;
     this.phase = 'replay';
     this.lastTime = performance.now();
 
@@ -610,6 +637,7 @@ export class StriderGameEngine {
 
   public exitReplay(): void {
     if (this.phase !== 'replay') return;
+    this.replayPhotoMode = false;
     this.phase = this.replaySourcePhase;
     this.cameraRig.restoreGameplayFov();
     this.input.clearAll();
@@ -617,6 +645,38 @@ export class StriderGameEngine {
     this.playerRig.root.position.copy(this.currPlayerPos);
     this.playerRig.root.rotation.y = this.currPlayerYaw;
     this.emitHud();
+  }
+
+  public enterPhotoMode(): void {
+    if (this.phase !== 'replay') return;
+    this.replayPaused = true;
+    this.replayPhotoMode = true;
+    this.input.clearAll();
+    this.emitHud();
+  }
+
+  public exitPhotoMode(): void {
+    if (this.phase !== 'replay' || !this.replayPhotoMode) return;
+    this.replayPhotoMode = false;
+    this.input.clearAll();
+    this.emitHud();
+  }
+
+  public captureScreenshot(): string | null {
+    if (this.disposed) return null;
+    // Synchronously render immediately before reading the WebGL drawing buffer
+    this.renderer.render(this.scene, this.camera);
+    const dataUrl = this.renderer.domElement.toDataURL('image/png');
+    if (typeof document !== 'undefined') {
+      const link = document.createElement('a');
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      link.download = `apex-strider-photo-${stamp}.png`;
+      link.href = dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+    return dataUrl;
   }
 
   public toggleReplayPause(): void {
@@ -1414,6 +1474,7 @@ export class StriderGameEngine {
       replayPaused: this.replayPaused,
       replaySpeed: this.replaySpeed,
       replayCameraPreset: this.replayCameraPreset,
+      replayPhotoMode: this.replayPhotoMode,
       minimap: {
         playerX: mapX,
         playerZ: mapZ,
@@ -1531,8 +1592,9 @@ export class StriderGameEngine {
       }
     } else if (this.phase === 'replay') {
       this.ghost.hide();
+      const frozen = this.replayPaused || this.replayPhotoMode;
       let reachedEnd = false;
-      if (!this.replayPaused) {
+      if (!frozen) {
         this.replayTime += renderDt * this.replaySpeed;
         if (this.replayTime >= this.replayDuration) {
           this.replayTime = this.replayDuration;
@@ -1549,15 +1611,15 @@ export class StriderGameEngine {
       );
       _renderPos.set(this.replaySample.x, this.replaySample.y, this.replaySample.z);
 
-      this.weather.update(renderDt, _renderPos, false);
-      this.audio.updateWeatherAudio(this.weather.getRainWeight(), !this.replayPaused);
+      this.weather.update(frozen ? 0 : renderDt, _renderPos, false);
+      this.audio.updateWeatherAudio(this.weather.getRainWeight(), !frozen);
       this.updateMovingWorld(
-        this.replayPaused ? 0 : renderDt * this.replaySpeed,
+        frozen ? 0 : renderDt * this.replaySpeed,
         this.replayTime,
         false,
       );
-      this.updateParticles(renderDt);
-      this.updateReplayVisuals(renderDt, this.replaySample);
+      this.updateParticles(frozen ? 0 : renderDt);
+      this.updateReplayVisuals(frozen ? 0 : renderDt, this.replaySample);
 
       if (reachedEnd || this.hudEmitter.tickThrottle(renderDt)) {
         this.emitHud();
@@ -1577,6 +1639,14 @@ export class StriderGameEngine {
     const qHeld = this.input.isKeyHeld('KeyQ');
     const eHeld = this.input.isKeyHeld('KeyE');
     if (this.phase === 'replay') {
+      if (this.replayPhotoMode && (qHeld || eHeld) && this.replayCameraPreset !== 'chase') {
+        this.cameraRig.syncOrbitFromCurrentPose(
+          this.replaySample.x,
+          this.replaySample.y,
+          this.replaySample.z,
+        );
+        this.replayCameraPreset = 'chase';
+      }
       this.cameraRig.updateReplay(
         renderDt,
         this.replayTime,
@@ -1587,6 +1657,7 @@ export class StriderGameEngine {
         this.input.isDraggingCamera(),
         qHeld,
         eHeld,
+        this.replayPhotoMode,
       );
     } else {
       this.cameraRig.update(

@@ -4,6 +4,7 @@ import {
   Camera,
   CloudFog,
   CloudRain,
+  Download,
   Eye,
   EyeOff,
   Film,
@@ -16,6 +17,7 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { Minimap } from './components/Minimap';
@@ -662,9 +664,12 @@ export default function App() {
         </div>
       )}
 
-      {/* CINEMATIC REPLAY OVERLAY */}
-      {!initError && hud.phase === 'replay' && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4 sm:p-5">
+      {/* CINEMATIC REPLAY HUD OVERLAY (completely hidden in Photo Mode) */}
+      {!initError && hud.phase === 'replay' && !hud.replayPhotoMode && (
+        <div
+          data-testid="replay-hud"
+          className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4 sm:p-5"
+        >
           {/* Top Perimeter Broadcast Header */}
           <div className="flex items-start justify-between gap-4">
             {!replayHudHidden ? (
@@ -695,6 +700,17 @@ export default function App() {
             )}
 
             <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.enterPhotoMode()}
+                aria-label="Photo Mode"
+                title="Enter Photo Mode (Pause & Hide HUD)"
+                className="flex items-center gap-1.5 rounded-xl border border-sky-400/70 bg-slate-950/88 px-3 py-2 text-xs font-extrabold tracking-wide text-sky-200 transition-colors hover:border-sky-300 hover:bg-sky-500/15 hover:text-white"
+              >
+                <Camera className="h-4 w-4 text-sky-300" />
+                <span>PHOTO MODE</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setReplayHudHidden((prev) => !prev)}
@@ -835,6 +851,32 @@ export default function App() {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* PHOTO MODE SHUTTER BAR (HUD hidden; canvas.toDataURL captures pure 3D WebGL frame) */}
+      {!initError && hud.phase === 'replay' && hud.replayPhotoMode && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-3 py-2 shadow-xl">
+            <button
+              type="button"
+              onClick={() => engineRef.current?.captureScreenshot()}
+              aria-label="Capture screenshot"
+              className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-extrabold tracking-wide text-slate-950 hover:bg-amber-400"
+            >
+              <Download className="h-3.5 w-3.5" />
+              CAPTURE SCREENSHOT
+            </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.exitPhotoMode()}
+              aria-label="Exit Photo Mode"
+              className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400 hover:text-sky-300"
+            >
+              <X className="h-3.5 w-3.5" />
+              EXIT
+            </button>
+          </div>
         </div>
       )}
 

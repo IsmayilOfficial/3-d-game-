@@ -11,6 +11,8 @@ export interface InputActions {
   onToggleGhost: () => void;
   onExitReplay: () => void;
   onToggleReplayPause: () => void;
+  onExitPhotoMode: () => void;
+  onCapturePhoto: () => void;
   onCameraDrag: (dx: number, dy: number) => void;
   onUnlockAudio: () => void;
 }
@@ -52,6 +54,7 @@ export class InputManager {
   private readonly actions: InputActions;
   private readonly domElement: HTMLElement;
   private getPhase: () => GamePhase;
+  private isPhotoMode: () => boolean;
 
   private readonly charInput: CharacterInput = {
     moveX: 0,
@@ -68,11 +71,13 @@ export class InputManager {
     bindings: KeyBindings,
     getPhase: () => GamePhase,
     actions: InputActions,
+    isPhotoMode: () => boolean = () => false,
   ) {
     this.domElement = domElement;
     this.bindings = { ...bindings };
     this.getPhase = getPhase;
     this.actions = actions;
+    this.isPhotoMode = isPhotoMode;
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
@@ -147,6 +152,15 @@ export class InputManager {
 
     const phase = this.getPhase();
     if (phase === 'replay') {
+      if (this.isPhotoMode()) {
+        if (e.code === 'Escape') {
+          this.actions.onExitPhotoMode();
+        } else if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this.actions.onCapturePhoto();
+        }
+        return;
+      }
       if (e.code === 'Escape') {
         this.actions.onExitReplay();
       } else if (e.code === 'Space' || e.code === 'KeyP') {

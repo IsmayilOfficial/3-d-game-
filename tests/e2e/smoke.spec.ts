@@ -94,5 +94,26 @@ test('runs cinematic replay mode with camera presets and transport controls', as
   await watchReplayBtn.click();
   await expect(page.getByText('CINEMATIC REPLAY')).toBeVisible({ timeout: 5_000 });
 
+  // Enter Photo Mode from Replay HUD
+  await page.getByRole('button', { name: /photo mode/i }).click();
+  await expect(page.getByTestId('replay-hud')).toBeHidden({ timeout: 5_000 });
+
+  // Capture screenshot via exposed WebGL canvas.toDataURL() downloader and verify PNG download
+  const [download, dataUrl] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() => {
+      const api = (window as unknown as {
+        __game?: { captureScreenshot: () => string | null };
+      }).__game;
+      return api?.captureScreenshot() ?? null;
+    }),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^apex-strider-photo-.*\.png$/);
+  expect(dataUrl).toMatch(/^data:image\/png;base64,/);
+
+  // Also verify Capture Screenshot button & Exit Photo Mode
+  await page.getByRole('button', { name: /exit photo mode/i }).click();
+  await expect(page.getByTestId('replay-hud')).toBeVisible({ timeout: 5_000 });
+
   expect(pageErrors).toEqual([]);
 });

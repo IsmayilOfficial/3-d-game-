@@ -116,6 +116,7 @@ export interface HudSnapshot {
   replayPaused: boolean;
   replaySpeed: number;
   replayCameraPreset: ReplayCameraPreset;
+  replayPhotoMode: boolean;
   minimap: MinimapDynamicState;
 }
 

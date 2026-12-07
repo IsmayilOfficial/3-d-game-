@@ -64,6 +64,17 @@ export class CameraRigController {
     this.tracksideReady = false;
   }
 
+  public syncOrbitFromCurrentPose(targetX: number, targetY: number, targetZ: number): void {
+    const dx = this.camera.position.x - targetX;
+    const dy = this.camera.position.y - (targetY + 1.55);
+    const dz = this.camera.position.z - targetZ;
+    const horiz = Math.hypot(dx, dz);
+    this.yaw = Math.atan2(dx, dz);
+    this.pitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.max(0.5, horiz)), 0.14, 0.78);
+    this.lastReplayShotKey = 'manual:chase';
+    this.replayCutRequired = false;
+  }
+
   public restoreGameplayFov(): void {
     if (Math.abs(this.camera.fov - 62) > 0.05) {
       this.camera.fov = 62;
@@ -101,6 +112,7 @@ export class CameraRigController {
     draggingCamera: boolean,
     qHeld: boolean,
     eHeld: boolean,
+    photoMode = false,
   ): void {
     if (qHeld) this.yaw += 1.9 * dt;
     if (eHeld) this.yaw -= 1.9 * dt;
@@ -228,7 +240,7 @@ export class CameraRigController {
       dampLambda = 10;
     } else {
       // Dynamic or manually orbitable chase cam behind the car
-      if (!draggingCamera && !qHeld && !eHeld) {
+      if (!photoMode && !draggingCamera && !qHeld && !eHeld) {
         const behindYaw = sample.yaw + Math.PI;
         let diff = behindYaw - this.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
