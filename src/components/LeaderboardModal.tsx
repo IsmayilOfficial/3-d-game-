@@ -1,12 +1,13 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { CloudFog, CloudRain, RefreshCw, Sun, Trophy, X } from 'lucide-react';
-import { LeaderboardEntry, WeatherType } from '../game/types';
+import { GhostFrame, LeaderboardEntry, WeatherType } from '../game/types';
 import { fetchGlobalLeaderboard, submitLapResult } from '../services/leaderboardApi';
 
 interface LeaderboardModalProps {
   isOpen: boolean;
   onClose: () => void;
   submittableLapTime: number | null;
+  ghostFrames?: GhostFrame[];
   weather: WeatherType;
   bestCombo: number;
   score: number;
@@ -54,6 +55,7 @@ export function LeaderboardModal({
   isOpen,
   onClose,
   submittableLapTime,
+  ghostFrames,
   weather,
   bestCombo,
   score,
@@ -128,6 +130,7 @@ export function LeaderboardModal({
         weather,
         bestCombo,
         score,
+        ghostFrames,
       });
       setEntries(res.entries);
       setSubmitStatus({

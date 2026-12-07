@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SeededRng } from './rng';
 import { WeatherType } from './types';
 
 interface WeatherPreset {
@@ -88,15 +89,19 @@ export interface WeatherTargets {
   hemiLight: THREE.HemisphereLight;
   rimLight: THREE.DirectionalLight;
   trackMaterial: THREE.MeshStandardMaterial;
+  rng?: SeededRng;
 }
 
 export class WeatherSystem {
   private targets: WeatherTargets;
+  private rng: SeededRng;
   private weather: WeatherType = 'clear';
   private phaseTimer = 9;
   private rainWeight = 0;
   private fogWeight = 0;
   private currentTraction = 1.0;
+  private activeRainCount = RAIN_COUNT;
+  private activeMistCount = MIST_COUNT;
 
   // Rain streaks (single LineSegments draw call)
   private rainPositions: Float32Array;
@@ -121,6 +126,7 @@ export class WeatherSystem {
 
   constructor(targets: WeatherTargets) {
     this.targets = targets;
+    this.rng = targets.rng ?? new SeededRng();
 
     // 1. Rain Streaks Geometry
     this.rainPositions = new Float32Array(RAIN_COUNT * 2 * 3);
@@ -128,10 +134,10 @@ export class WeatherSystem {
     this.rainSpeeds = new Float32Array(RAIN_COUNT);
 
     for (let i = 0; i < RAIN_COUNT; i++) {
-      this.rainOffsets[i * 3] = (Math.random() - 0.5) * RAIN_VOL_X;
-      this.rainOffsets[i * 3 + 1] = (Math.random() - 0.5) * RAIN_VOL_Y;
-      this.rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * RAIN_VOL_Z;
-      this.rainSpeeds[i] = 24 + Math.random() * 9;
+      this.rainOffsets[i * 3] = (this.rng.next() - 0.5) * RAIN_VOL_X;
+      this.rainOffsets[i * 3 + 1] = (this.rng.next() - 0.5) * RAIN_VOL_Y;
+      this.rainOffsets[i * 3 + 2] = (this.rng.next() - 0.5) * RAIN_VOL_Z;
+      this.rainSpeeds[i] = 24 + this.rng.next() * 9;
     }
 
     this.rainGeometry = new THREE.BufferGeometry();
@@ -156,10 +162,11 @@ export class WeatherSystem {
     this.mistPositions = new Float32Array(MIST_COUNT * 3);
     this.mistOffsets = new Float32Array(MIST_COUNT * 4);
     for (let i = 0; i < MIST_COUNT; i++) {
-      this.mistOffsets[i * 4] = (Math.random() - 0.5) * MIST_VOL_X;
-      this.mistOffsets[i * 4 + 1] = -2 + Math.random() * 14;
-      this.mistOffsets[i * 4 + 2] = (Math.random() - 0.5) * MIST_VOL_Z;
-      this.mistOffsets[i * 4 + 3] = (Math.random() < 0.5 ? -1 : 1) * (1.2 + Math.random() * 2.0);
+      this.mistOffsets[i * 4] = (this.rng.next() - 0.5) * MIST_VOL_X;
+      this.mistOffsets[i * 4 + 1] = -2 + this.rng.next() * 14;
+      this.mistOffsets[i * 4 + 2] = (this.rng.next() - 0.5) * MIST_VOL_Z;
+      this.mistOffsets[i * 4 + 3] =
+        (this.rng.next() < 0.5 ? -1 : 1) * (1.2 + this.rng.next() * 2.0);
     }
 
     this.mistTexture = createMistSpriteTexture();
@@ -186,6 +193,14 @@ export class WeatherSystem {
     this.targets.scene.add(this.mistMesh);
   }
 
+  public setParticleScale(scale: number): void {
+    const clamped = THREE.MathUtils.clamp(scale, 0.25, 1.0);
+    this.activeRainCount = Math.max(80, Math.round(RAIN_COUNT * clamped));
+    this.activeMistCount = Math.max(12, Math.round(MIST_COUNT * clamped));
+    this.rainGeometry.setDrawRange(0, this.activeRainCount * 2);
+    this.mistGeometry.setDrawRange(0, this.activeMistCount);
+  }
+
   public getWeather(): WeatherType {
     return this.weather;
   }
@@ -200,7 +215,7 @@ export class WeatherSystem {
 
   public reset(): void {
     this.weather = 'clear';
-    this.phaseTimer = 7.5 + Math.random() * 5.0;
+    this.phaseTimer = 7.5 + this.rng.next() * 5.0;
     this.rainWeight = 0;
     this.fogWeight = 0;
     this.currentTraction = 1.0;
@@ -236,9 +251,9 @@ export class WeatherSystem {
 
   private pickNextWeather(): WeatherType {
     if (this.weather === 'clear') {
-      return Math.random() < 0.5 ? 'rain' : 'fog';
+      return this.rng.next() < 0.5 ? 'rain' : 'fog';
     }
-    const roll = Math.random();
+    const roll = this.rng.next();
     if (roll < 0.55) return 'clear';
     return this.weather === 'rain' ? 'fog' : 'rain';
   }
@@ -252,8 +267,8 @@ export class WeatherSystem {
         this.weather = this.pickNextWeather();
         this.phaseTimer =
           this.weather === 'clear'
-            ? 12 + Math.random() * 6
-            : 18 + Math.random() * 9;
+            ? 12 + this.rng.next() * 6
+            : 18 + this.rng.next() * 9;
         weatherChanged = true;
       }
     }
@@ -354,7 +369,7 @@ export class WeatherSystem {
       const windZ = 1.6;
       const streakTime = 0.036;
 
-      for (let i = 0; i < RAIN_COUNT; i++) {
+      for (let i = 0; i < this.activeRainCount; i++) {
         const idx3 = i * 3;
         const speed = this.rainSpeeds[i];
         let lx = this.rainOffsets[idx3] + windX * dt;
@@ -400,7 +415,7 @@ export class WeatherSystem {
       const centerY = focusPos.y;
       const centerZ = focusPos.z - 22;
 
-      for (let i = 0; i < MIST_COUNT; i++) {
+      for (let i = 0; i < this.activeMistCount; i++) {
         const idx4 = i * 4;
         let mx = this.mistOffsets[idx4] + this.mistOffsets[idx4 + 3] * dt;
         const my = this.mistOffsets[idx4 + 1];

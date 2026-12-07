@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Camera,
   CloudFog,
@@ -7,6 +7,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Settings,
   Sun,
   Trophy,
   Volume2,
@@ -14,51 +15,16 @@ import {
 } from 'lucide-react';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { Minimap } from './components/Minimap';
+import { SettingsModal } from './components/SettingsModal';
 import { Speedometer } from './components/Speedometer';
 import { StriderGameEngine } from './game/engine';
-import { HudSnapshot } from './game/types';
-
-const INITIAL_HUD: HudSnapshot = {
-  phase: 'title',
-  elapsedTime: 0,
-  bestTime: null,
-  bestLapTime: null,
-  bestRunLapTime: null,
-  lastCompletedLapTime: null,
-  currentLapTime: 0,
-  speed: 0,
-  currentLap: 1,
-  totalLaps: 3,
-  circuitsCompleted: 0,
-  checkpointIndex: 0,
-  totalCheckpoints: 7,
-  orbsCollected: 0,
-  totalOrbs: 18,
-  health: 3,
-  maxHealth: 3,
-  dashCooldownRatio: 0,
-  score: 0,
-  combo: 0,
-  comboMultiplier: 1,
-  comboTimerRatio: 0,
-  comboEventLabel: '',
-  bestCombo: 0,
-  sectorName: 'SECTOR 1 · START PLAZA',
-  weather: 'clear',
-  muted: false,
-  cameraMode: 'dynamic',
-  ghostAvailable: false,
-  ghostEnabled: true,
-  countdownValue: null,
-  goBannerActive: false,
-  minimap: {
-    playerX: 0,
-    playerZ: 12,
-    playerYaw: Math.PI,
-    trackRects: [],
-    checkpoints: [],
-  },
-};
+import { HudEmitter } from './game/hudEmitter';
+import {
+  formatKeyCodeLabel,
+  GameSettings,
+  loadSettings,
+  saveSettings,
+} from './game/settings';
 
 function formatTime(seconds: number): string {
   const totalCs = Math.max(0, Math.round(seconds * 100));
@@ -73,9 +39,15 @@ function formatTime(seconds: number): string {
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StriderGameEngine | null>(null);
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const hudEmitter = useMemo(() => new HudEmitter(), []);
+
+  const hud = useSyncExternalStore(hudEmitter.subscribe, hudEmitter.getSnapshot);
+  const staticHud = useSyncExternalStore(hudEmitter.subscribe, hudEmitter.getStaticData);
+
   const [initError, setInitError] = useState<string | null>(null);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [lastSubmittedLap, setLastSubmittedLap] = useState<number | null>(null);
 
   useEffect(() => {
@@ -83,10 +55,9 @@ export default function App() {
     if (!container) return;
 
     try {
-      const engine = new StriderGameEngine(container, (snapshot) => {
-        setHud(snapshot);
-      });
+      const engine = new StriderGameEngine(container, hudEmitter);
       engineRef.current = engine;
+      setSettings(engine.getSettings());
       setInitError(null);
 
       return () => {
@@ -98,7 +69,34 @@ export default function App() {
       setInitError(message);
       return undefined;
     }
-  }, []);
+  }, [hudEmitter]);
+
+  const handleSettingsChange = (next: GameSettings) => {
+    setSettings(next);
+    if (engineRef.current) {
+      engineRef.current.updateSettings(next);
+    } else {
+      saveSettings(next);
+    }
+  };
+
+  const sprintKeyLabel = formatKeyCodeLabel(settings.keybindings.sprint);
+  const dashKeyLabel = formatKeyCodeLabel(settings.keybindings.dash);
+  const jumpKeyLabel = formatKeyCodeLabel(settings.keybindings.jump);
+  const respawnKeyLabel = formatKeyCodeLabel(settings.keybindings.respawn);
+  const ghostKeyLabel = formatKeyCodeLabel(settings.keybindings.ghost);
+  const camKeyLabel = formatKeyCodeLabel(settings.keybindings.cameraMode);
+
+  const submittableLapTime = (() => {
+    const candidate = hud.bestRunLapTime ?? hud.bestLapTime;
+    if (candidate === null) return null;
+    if (lastSubmittedLap !== null && Math.abs(lastSubmittedLap - candidate) < 0.005) {
+      return null;
+    }
+    return candidate;
+  })();
+
+  const submittableGhostFrames = engineRef.current?.getSubmittableGhostFrames();
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#9dd5f3] font-sans text-slate-100 select-none">
@@ -124,22 +122,30 @@ export default function App() {
       {/* TITLE SCREEN OVERLAY */}
       {!initError && hud.phase === 'title' && (
         <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-6 sm:p-10">
-          {/* Top-left minimal mute button */}
           <div className="flex items-center justify-between">
             <div className="rounded-lg border border-slate-900/20 bg-slate-950/85 px-3 py-1.5 text-xs font-semibold tracking-wider text-sky-300 uppercase">
               3D Stunt Car &amp; Collision Circuit
             </div>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.toggleMute()}
-              aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
-              className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-950/88 text-slate-200 transition-colors hover:border-sky-400 hover:text-sky-300"
-            >
-              {hud.muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-            </button>
+            <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Open settings"
+                className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-950/88 text-slate-200 transition-colors hover:border-sky-400 hover:text-sky-300"
+              >
+                <Settings className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.toggleMute()}
+                aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
+                className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-950/88 text-slate-200 transition-colors hover:border-sky-400 hover:text-sky-300"
+              >
+                {hud.muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+              </button>
+            </div>
           </div>
 
-          {/* Title Lockup over open negative space */}
           <div className="my-auto flex max-w-xl flex-col items-start gap-5">
             <svg
               viewBox="0 0 540 128"
@@ -158,15 +164,8 @@ export default function App() {
                   <stop offset="100%" stopColor="#f97316" />
                 </linearGradient>
               </defs>
-              {/* Emblem chevron */}
-              <polygon
-                points="12,96 42,20 76,20 46,96"
-                fill="url(#emberGrad)"
-              />
-              <polygon
-                points="54,96 76,42 98,42 76,96"
-                fill="#38bdf8"
-              />
+              <polygon points="12,96 42,20 76,20 46,96" fill="url(#emberGrad)" />
+              <polygon points="54,96 76,42 98,42 76,96" fill="#38bdf8" />
               <text
                 x="114"
                 y="62"
@@ -210,6 +209,14 @@ export default function App() {
                 <Trophy className="h-4 w-4 text-amber-400" />
                 GLOBAL TOP 10
               </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex items-center gap-2 rounded-xl border border-slate-700/85 bg-slate-950/90 px-4 py-3.5 text-sm font-extrabold tracking-wide text-slate-200 shadow-lg transition-colors hover:border-sky-400 hover:text-sky-300"
+              >
+                <Settings className="h-4 w-4 text-sky-300" />
+                SETTINGS
+              </button>
             </div>
 
             {(hud.bestTime !== null || hud.bestLapTime !== null) && (
@@ -225,16 +232,15 @@ export default function App() {
             )}
           </div>
 
-          {/* Single flat control-hint line */}
           <div className="flex justify-center">
             <div className="rounded-lg border border-slate-800/80 bg-slate-950/88 px-4 py-2 text-center text-xs font-medium tracking-wide text-slate-200">
-              WASD / Arrows Drive &nbsp;·&nbsp; Space Jump (Double Jump) &nbsp;·&nbsp; Shift Nitro Boost &nbsp;·&nbsp; Drag / Q-E Camera &nbsp;·&nbsp; Esc Pause
+              WASD / Arrows Drive &nbsp;·&nbsp; {sprintKeyLabel} Sprint &nbsp;·&nbsp; {dashKeyLabel} Nitro Dash &nbsp;·&nbsp; {jumpKeyLabel} Jump (Double Jump) &nbsp;·&nbsp; Drag / Q-E Camera &nbsp;·&nbsp; Esc Pause
             </div>
           </div>
         </div>
       )}
 
-      {/* ACTIVE GAMEPLAY & COUNTDOWN PERIMETER HUD (>= 85% Playfield Unobstructed) */}
+      {/* ACTIVE GAMEPLAY & COUNTDOWN PERIMETER HUD */}
       {(hud.phase === 'playing' || hud.phase === 'countdown') && (
         <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4 sm:p-5">
           {/* Top Perimeter Row */}
@@ -242,9 +248,11 @@ export default function App() {
             {/* Top-Left: Integrity + Sector / Checkpoints */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-3 rounded-xl border border-slate-700/80 bg-slate-950/88 px-3.5 py-2">
-                {/* Custom SVG Integrity Shields */}
-                <div className="flex items-center gap-1.5" aria-label={`Integrity ${hud.health} of ${hud.maxHealth}`}>
-                  {Array.from({ length: hud.maxHealth }).map((_, idx) => {
+                <div
+                  className="flex items-center gap-1.5"
+                  aria-label={`Integrity ${hud.health} of ${staticHud.maxHealth}`}
+                >
+                  {Array.from({ length: staticHud.maxHealth }).map((_, idx) => {
                     const active = idx < hud.health;
                     return (
                       <svg key={idx} viewBox="0 0 24 24" className="h-5 w-5">
@@ -260,7 +268,7 @@ export default function App() {
                 </div>
                 <div className="h-4 w-px bg-slate-700" />
                 <div className="text-xs font-bold tracking-wider text-sky-300 tabular-nums">
-                  GATE {hud.checkpointIndex}/{hud.totalCheckpoints}
+                  GATE {hud.checkpointIndex}/{staticHud.totalCheckpoints}
                 </div>
                 <div className="h-4 w-px bg-slate-700" />
                 <div className="text-xs font-bold tracking-wider text-emerald-300 tabular-nums">
@@ -342,7 +350,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Top-Right: Timer, Current Lap, Orbs, Utility Buttons & Transparent 2D Mini-Map */}
+            {/* Top-Right: Timer, Current Lap, Orbs, Utility Buttons & Canvas Mini-Map */}
             <div className="flex flex-col items-end gap-2">
               <div className="flex items-start gap-2.5">
                 <div className="flex items-center gap-4 rounded-xl border border-slate-700/80 bg-slate-950/88 px-4 py-2 tabular-nums">
@@ -360,7 +368,7 @@ export default function App() {
                       Current Lap
                     </span>
                     <span className="text-base font-extrabold text-emerald-400">
-                      {hud.currentLap}/{hud.totalLaps}
+                      {hud.currentLap}/{staticHud.totalLaps}
                     </span>
                   </div>
                   <div className="h-6 w-px bg-slate-800" />
@@ -369,7 +377,7 @@ export default function App() {
                       Cores
                     </span>
                     <span className="text-base font-extrabold text-amber-400">
-                      {hud.orbsCollected}/{hud.totalOrbs}
+                      {hud.orbsCollected}/{staticHud.totalOrbs}
                     </span>
                   </div>
                   <div className="h-6 w-px bg-slate-800" />
@@ -387,7 +395,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => engineRef.current?.toggleGhost()}
-                    title="Toggle Ghost Replay (G)"
+                    title={`Toggle Ghost Replay (${ghostKeyLabel})`}
                     aria-label={hud.ghostEnabled ? 'Hide ghost replay' : 'Show ghost replay'}
                     className={`flex h-10 w-10 items-center justify-center rounded-xl border bg-slate-950/88 transition-colors ${
                       hud.ghostEnabled && hud.ghostAvailable
@@ -402,7 +410,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => engineRef.current?.toggleCameraMode()}
-                    title="Toggle Camera Mode (C)"
+                    title={`Toggle Camera Mode (${camKeyLabel})`}
                     className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950/88 text-slate-200 transition-colors hover:border-sky-400 hover:text-sky-300"
                   >
                     <Camera className="h-4 w-4" />
@@ -417,6 +425,14 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    aria-label="Open settings"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950/88 text-slate-200 transition-colors hover:border-sky-400 hover:text-sky-300"
+                  >
+                    <Settings className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => engineRef.current?.pauseGame()}
                     aria-label="Pause game"
                     className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950/88 text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-300"
@@ -426,7 +442,7 @@ export default function App() {
                 </div>
               </div>
 
-              <Minimap minimap={hud.minimap} />
+              <Minimap staticData={staticHud} minimap={hud.minimap} />
             </div>
           </div>
 
@@ -476,12 +492,12 @@ export default function App() {
             </div>
           )}
 
-          {/* Bottom Perimeter: Nitro Bar, Controls Hint & Circular Speedometer */}
+          {/* Bottom Perimeter: Nitro Bar, Controls Hint & Canvas Speedometer */}
           <div className="flex items-end justify-between gap-4">
             <div className="hidden w-[128px] shrink-0 md:block" />
             <div className="flex items-center gap-3 rounded-xl border border-slate-700/80 bg-slate-950/88 px-4 py-2">
               <span className="text-[11px] font-bold tracking-wider text-sky-300 uppercase">
-                Nitro
+                Nitro ({dashKeyLabel})
               </span>
               <div className="h-2 w-28 overflow-hidden rounded-full bg-slate-800">
                 <div
@@ -493,132 +509,142 @@ export default function App() {
                 />
               </div>
               <span className="hidden text-[11px] font-semibold text-slate-400 sm:inline">
-                R Respawn &nbsp;·&nbsp; G Ghost &nbsp;·&nbsp; C Cam ({hud.cameraMode === 'chase' ? 'Manual' : 'Auto'}) &nbsp;·&nbsp; Esc Pause
+                {sprintKeyLabel} Sprint &nbsp;·&nbsp; {respawnKeyLabel} Respawn &nbsp;·&nbsp; {ghostKeyLabel} Ghost &nbsp;·&nbsp; {camKeyLabel} Cam ({hud.cameraMode === 'chase' ? 'Manual' : 'Auto'}) &nbsp;·&nbsp; Esc Pause
               </span>
             </div>
-            <Speedometer speed={hud.speed} />
+            <Speedometer speed={hud.speed} reduceMotion={settings.reduceMotion} />
           </div>
         </div>
       )}
 
       {/* PAUSE / VICTORY / GAMEOVER MODAL */}
       {(hud.phase === 'paused' || hud.phase === 'victory' || hud.phase === 'gameover') && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/65 p-4">
-            <div className="w-full max-w-md rounded-2xl border border-slate-700/90 bg-slate-950/96 p-7 shadow-2xl">
-              <div className="mb-5">
-                <div className="text-xs font-bold tracking-widest text-amber-400 uppercase">
-                  {hud.phase === 'paused'
-                    ? 'Simulation Paused'
-                    : hud.phase === 'victory'
-                      ? 'Circuit Complete'
-                      : 'Integrity Depleted'}
-                </div>
-                <h2 className="mt-1 text-3xl font-black tracking-tight text-white">
-                  {hud.phase === 'paused'
-                    ? 'RUN PAUSED'
-                    : hud.phase === 'victory'
-                      ? 'SUMMIT REACHED'
-                      : 'SYSTEM CRASH'}
-                </h2>
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/65 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700/90 bg-slate-950/96 p-7 shadow-2xl">
+            <div className="mb-5">
+              <div className="text-xs font-bold tracking-widest text-amber-400 uppercase">
+                {hud.phase === 'paused'
+                  ? 'Simulation Paused'
+                  : hud.phase === 'victory'
+                    ? 'Circuit Complete'
+                    : 'Integrity Depleted'}
               </div>
+              <h2 className="mt-1 text-3xl font-black tracking-tight text-white">
+                {hud.phase === 'paused'
+                  ? 'RUN PAUSED'
+                  : hud.phase === 'victory'
+                    ? 'SUMMIT REACHED'
+                    : 'SYSTEM CRASH'}
+              </h2>
+            </div>
 
-              <div className="mb-4 grid grid-cols-4 gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 text-center tabular-nums">
-                <div>
-                  <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                    Time
-                  </div>
-                  <div className="mt-0.5 text-base font-bold text-white">
-                    {formatTime(hud.elapsedTime)}
-                  </div>
+            <div className="mb-4 grid grid-cols-4 gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 text-center tabular-nums">
+              <div>
+                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  Time
                 </div>
-                <div>
-                  <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                    Current Lap
-                  </div>
-                  <div className="mt-0.5 text-base font-bold text-emerald-400">
-                    {hud.currentLap}/{hud.totalLaps}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                    Score
-                  </div>
-                  <div className="mt-0.5 text-base font-bold text-sky-400">
-                    {hud.score.toLocaleString()}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                    Max Combo
-                  </div>
-                  <div className="mt-0.5 text-base font-bold text-amber-400">
-                    {hud.bestCombo > 0 ? `${Math.min(10, hud.bestCombo)}x` : '—'}
-                  </div>
+                <div className="mt-0.5 text-base font-bold text-white">
+                  {formatTime(hud.elapsedTime)}
                 </div>
               </div>
-
-              {(hud.bestTime !== null || hud.bestLapTime !== null) && (
-                <div className="mb-5 flex flex-col gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-center text-xs font-bold tracking-wide text-amber-300 tabular-nums">
-                  {hud.bestTime !== null && <div>PERSONAL BEST CIRCUIT: {formatTime(hud.bestTime)}</div>}
-                  {hud.bestLapTime !== null && (
-                    <div className="text-sky-300">BEST LAP (GHOST): {formatTime(hud.bestLapTime)}</div>
-                  )}
+              <div>
+                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  Current Lap
                 </div>
-              )}
-
-              <div className="flex flex-col gap-2.5">
-                {hud.phase === 'paused' && (
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.resumeGame()}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-3 text-sm font-extrabold tracking-wide text-slate-950 hover:bg-amber-400"
-                  >
-                    <Play className="h-4 w-4 fill-slate-950" />
-                    RESUME RUN
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.startGame()}
-                  className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold tracking-wide ${
-                    hud.phase === 'paused'
-                      ? 'border border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-400'
-                      : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                  }`}
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  {hud.phase === 'paused' ? 'RESTART CIRCUIT' : 'PLAY AGAIN'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setLeaderboardOpen(true)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 py-3 text-sm font-extrabold tracking-wide text-sky-300 hover:border-sky-400 hover:text-sky-200"
-                >
-                  <Trophy className="h-4 w-4 text-amber-400" />
-                  GLOBAL TOP 10 LEADERBOARD
-                </button>
+                <div className="mt-0.5 text-base font-bold text-emerald-400">
+                  {hud.currentLap}/{staticHud.totalLaps}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  Score
+                </div>
+                <div className="mt-0.5 text-base font-bold text-sky-400">
+                  {hud.score.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  Max Combo
+                </div>
+                <div className="mt-0.5 text-base font-bold text-amber-400">
+                  {hud.bestCombo > 0 ? `${Math.min(10, hud.bestCombo)}x` : '—'}
+                </div>
               </div>
             </div>
+
+            {(hud.bestTime !== null || hud.bestLapTime !== null) && (
+              <div className="mb-5 flex flex-col gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-center text-xs font-bold tracking-wide text-amber-300 tabular-nums">
+                {hud.bestTime !== null && <div>PERSONAL BEST CIRCUIT: {formatTime(hud.bestTime)}</div>}
+                {hud.bestLapTime !== null && (
+                  <div className="text-sky-300">BEST LAP (GHOST): {formatTime(hud.bestLapTime)}</div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2.5">
+              {hud.phase === 'paused' && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.resumeGame()}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-3 text-sm font-extrabold tracking-wide text-slate-950 hover:bg-amber-400"
+                >
+                  <Play className="h-4 w-4 fill-slate-950" />
+                  RESUME RUN
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startGame()}
+                className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold tracking-wide ${
+                  hud.phase === 'paused'
+                    ? 'border border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-400'
+                    : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                }`}
+              >
+                <RotateCcw className="h-4 w-4" />
+                {hud.phase === 'paused' ? 'RESTART CIRCUIT' : 'PLAY AGAIN'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLeaderboardOpen(true)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 py-3 text-sm font-extrabold tracking-wide text-sky-300 hover:border-sky-400 hover:text-sky-200"
+              >
+                <Trophy className="h-4 w-4 text-amber-400" />
+                GLOBAL TOP 10 LEADERBOARD
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 py-3 text-sm font-extrabold tracking-wide text-slate-200 hover:border-sky-400 hover:text-sky-200"
+              >
+                <Settings className="h-4 w-4 text-sky-300" />
+                SETTINGS
+              </button>
+            </div>
           </div>
-        )}
+        </div>
+      )}
 
       <LeaderboardModal
         isOpen={leaderboardOpen}
         onClose={() => setLeaderboardOpen(false)}
-        submittableLapTime={(() => {
-          const candidate = hud.bestRunLapTime ?? hud.bestLapTime;
-          if (candidate === null) return null;
-          if (lastSubmittedLap !== null && Math.abs(lastSubmittedLap - candidate) < 0.005) {
-            return null;
-          }
-          return candidate;
-        })()}
+        submittableLapTime={submittableLapTime}
+        ghostFrames={submittableGhostFrames}
         weather={hud.weather}
         bestCombo={hud.bestCombo}
         score={hud.score}
         onSubmitted={(lapTime) => setLastSubmittedLap(lapTime)}
+      />
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        onChange={handleSettingsChange}
       />
     </div>
   );

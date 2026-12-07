@@ -10,6 +10,7 @@ import {
   RampCollider,
 } from './types';
 import { groundHeightAt } from './physics';
+import { SeededRng } from './rng';
 import { ProceduralTextureSet } from './textures';
 import {
   createBoostPad,
@@ -71,7 +72,10 @@ function makeRampGeometry(width: number, length: number, height: number): THREE.
   return geo;
 }
 
-export function buildLevel(textures: ProceduralTextureSet): BuiltLevel {
+import { GATE_CONFIGS } from './gates';
+export { GATE_CONFIGS };
+
+export function buildLevel(textures: ProceduralTextureSet, rng: SeededRng = new SeededRng()): BuiltLevel {
   const group = new THREE.Group();
   const staticColliders: AabbCollider[] = [];
   const ramps: RampCollider[] = [];
@@ -276,15 +280,15 @@ export function buildLevel(textures: ProceduralTextureSet): BuiltLevel {
     if (tx > -18 && tx < 25 && tz > -270 && tz < 25) continue;
 
     const ty = groundHeightAt(tx, tz) - 0.15;
-    const s = 0.85 + Math.random() * 0.3; // ±15% scale variation
+    const s = 0.85 + rng.next() * 0.3; // ±15% scale variation
     dummy.position.set(tx, ty, tz);
-    dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
-    dummy.scale.set(s, s * (0.9 + Math.random() * 0.25), s);
+    dummy.rotation.set(0, rng.next() * Math.PI * 2, 0);
+    dummy.scale.set(s, s * (0.9 + rng.next() * 0.25), s);
     dummy.updateMatrix();
     trunks.setMatrixAt(placedTrees, dummy.matrix);
     crowns.setMatrixAt(placedTrees, dummy.matrix);
 
-    tint.setHSL(0.38 + (Math.random() - 0.5) * 0.05, 0.42, 0.28 + Math.random() * 0.12);
+    tint.setHSL(0.38 + (rng.next() - 0.5) * 0.05, 0.42, 0.28 + rng.next() * 0.12);
     crowns.setColorAt(placedTrees, tint);
     placedTrees++;
   }
@@ -309,13 +313,13 @@ export function buildLevel(textures: ProceduralTextureSet): BuiltLevel {
     const rz = -95 + Math.cos(i * 78.233) * 185;
     if (rx > -17 && rx < 24 && rz > -268 && rz < 22) continue;
     const ry = groundHeightAt(rx, rz) + 0.35;
-    const s = 0.8 + Math.random() * 1.9;
+    const s = 0.8 + rng.next() * 1.9;
     dummy.position.set(rx, ry, rz);
-    dummy.rotation.set(Math.random() * 2, Math.random() * 3, Math.random() * 2);
+    dummy.rotation.set(rng.next() * 2, rng.next() * 3, rng.next() * 2);
     dummy.scale.set(s * 1.2, s * 0.75, s);
     dummy.updateMatrix();
     rocks.setMatrixAt(placedRocks, dummy.matrix);
-    tint.setHSL(0.06, 0.45, 0.38 + Math.random() * 0.14);
+    tint.setHSL(0.06, 0.45, 0.38 + rng.next() * 0.14);
     rocks.setColorAt(placedRocks, tint);
     placedRocks++;
   }
@@ -491,17 +495,8 @@ export function buildLevel(textures: ProceduralTextureSet): BuiltLevel {
   });
 
   // --- 8. CHECKPOINTS (7 GATES) ---
-  const gateConfigs = [
-    { x: 0, y: 0, z: -12, sector: 'SECTOR 1 · CANYON SPRINT' },
-    { x: 10, y: 0, z: -64, sector: 'SECTOR 1 · CANYON CURVE' },
-    { x: 10, y: 4.5, z: -93, sector: 'SECTOR 2 · SKYWAY BRIDGES' },
-    { x: 10, y: 4.5, z: -144, sector: 'SECTOR 2 · MOVING SPANS' },
-    { x: 0, y: 5.5, z: -167, sector: 'SECTOR 3 · SENTINEL GAUNTLET' },
-    { x: 0, y: 5.5, z: -211, sector: 'SECTOR 3 · SUMMIT ASCENT' },
-    { x: 0, y: 10.5, z: -254, sector: 'SUMMIT FINISH' },
-  ];
-  gateConfigs.forEach((cfg, idx) => {
-    const isFinish = idx === gateConfigs.length - 1;
+  GATE_CONFIGS.forEach((cfg, idx) => {
+    const isFinish = idx === GATE_CONFIGS.length - 1;
     const { group: gateMesh, ringMesh } = createCheckpointGate(isFinish);
     gateMesh.position.set(cfg.x, cfg.y, cfg.z);
     group.add(gateMesh);
@@ -509,7 +504,7 @@ export function buildLevel(textures: ProceduralTextureSet): BuiltLevel {
       index: idx,
       position: new THREE.Vector3(cfg.x, cfg.y, cfg.z),
       rotationY: 0,
-      radius: isFinish ? 5.6 : 4.8,
+      radius: cfg.radius,
       sectorName: cfg.sector,
       mesh: gateMesh,
       ringMesh,

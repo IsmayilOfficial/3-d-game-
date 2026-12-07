@@ -59,90 +59,95 @@ Every core gameplay loop, procedural 3D asset pipeline, spring-damped vehicle ri
 
 ---
 
-## 4. Frameworks & Technology Stack
+## 4. Controls & Accessibility
 
-| Layer | Technology | Version (`package.json`) | Purpose in Project |
-| :--- | :--- | :--- | :--- |
-| **UI Framework** | React & React DOM | `19.0.1` | Declarative HUD, modals, telemetry bindings |
-| **Language** | TypeScript | `7.0.2` (`dev`) | Strict typing across engine, physics, and REST API |
-| **3D Graphics Engine** | Three.js + `@types/three` | `0.187.0` | WebGL2 scene graph, PBR materials, PMREM, instanced VFX |
-| **Styling** | Tailwind CSS + `@tailwindcss/vite` | `4.3.3` | Utility-first dark HUD panels & responsive modal layout |
-| **Icons & Motion** | `lucide-react`, `motion` | `0.546.0`, `12.23.24` | Crisp vector HUD controls & UI transitions |
-| **Backend Server** | Express + `tsx` | `4.21.2` / `4.21.0` | Unified port-3000 REST API + Vite middleware / static serving |
-| **Build Tool** | Vite + `@vitejs/plugin-react` | `8.3.0` / `6.1.1` | Fast ES module bundling and SPA dev middleware |
-| **Audio** | Native Web Audio API | Browser Built-in | Zero-asset procedural engine hum, jump, boost, countdown & rain SFX |
+| Action | Default Keyboard | Gamepad (Standard Mapping) |
+| :--- | :--- | :--- |
+| **Drive / Steer** | `W A S D` or `Arrow Keys` | Left Analog Stick |
+| **Sprint** | `Shift` (`ShiftLeft` / `ShiftRight`) | Right Trigger (`RT`) |
+| **Nitro Dash** | `F` | `X` Button |
+| **Jump / Double Jump** | `Space` | `A` Button |
+| **Camera Orbit** | Pointer Drag or `Q` / `E` | Right Analog Stick |
+| **Toggle Camera Mode** | `C` | — |
+| **Toggle Ghost Replay** | `G` | — |
+| **Respawn at Last Gate** | `R` | — |
+| **Pause / Resume** | `Esc` or `P` | `Start` Button |
+
+- **Settings Panel (`src/components/SettingsModal.tsx`):** Supports click-to-rebind keyboard controls, Master / Ambience / SFX volume sliders, a **Reduce Motion** toggle (disables camera shake, hitstop freeze frames, FOV surge, and speedometer needle lag), and **Low / Medium / High** quality presets controlling shadow map resolution, pixel ratio, and weather particle counts—persisted safely in `localStorage`.
 
 ---
 
-## 5. Architecture & Repository Structure
+## 5. Frameworks & Technology Stack
+
+| Layer | Technology | Version (`package.json`) | Purpose in Project |
+| :--- | :--- | :--- | :--- |
+| **UI Framework** | React & React DOM | `19.0.1` | `useSyncExternalStore` HUD subscriptions & accessible modals |
+| **Language** | TypeScript | `7.0.2` (`dev`) | Strict typing across engine, physics, and REST API |
+| **3D Graphics Engine** | Three.js + `@types/three` | `0.187.0` | WebGL2 scene graph, PBR materials, PMREM, instanced VFX |
+| **Styling** | Tailwind CSS + `@tailwindcss/vite` | `4.3.3` | Utility-first dark HUD panels & responsive modal layout |
+| **Icons & Motion** | `lucide-react`, `motion` | `0.546.0`, `12.23.24` | Vector HUD controls & UI transitions |
+| **Backend Server** | Express + `tsx` | `4.21.2` / `4.21.0` | Unified port-3000 REST API + Vite middleware / static serving |
+| **Build & Test** | Vite, Vitest, Playwright | `8.3.0`, `5.1.2`, `1.65.2` | SPA bundling, unit/API test runner, and browser smoke tests |
+| **Audio** | Native Web Audio API | Browser Built-in | Procedural engine pulse, jump, boost, countdown & rain SFX |
+
+---
+
+## 6. Architecture & Repository Structure
 
 ```text
-├── server.ts                        # Express HTTP server (port 3000), Vite middleware & /api/leaderboard
-├── package.json                     # Dependencies and npm dev/build/start/lint scripts
+├── server.ts                        # Express HTTP server (port 3000), Vite middleware & verified /api/leaderboard
+├── package.json                     # apex-strider-3d scripts (dev, start, build, lint, test, test:e2e)
+├── vitest.config.ts                 # Unit + API test suite configuration
+├── playwright.config.ts             # E2E browser smoke test configuration
 ├── docs/media/                      # Captured gameplay MP4, GIF, and UI/HUD PNG screenshots
+├── tests/
+│   ├── unit/physics.test.ts         # CharacterController & ScoringManager tests
+│   ├── api/leaderboard.test.ts      # Leaderboard validation, Unicode, ghost check & rate limit tests
+│   └── e2e/smoke.spec.ts            # Playwright load -> start -> pause -> leaderboard smoke test
 └── src/
-    ├── App.tsx                      # Root viewport, Title screen, Countdown & HUD overlays, Modal state
+    ├── App.tsx                      # Root viewport, Title/Countdown/HUD overlays via useSyncExternalStore
     ├── components/
-    │   ├── LeaderboardModal.tsx     # Top-10 fastest lap standings & driver callsign submission form
-    │   ├── Minimap.tsx              # Live rotated 2D radar minimap (gates, decks, ramps, platforms)
-    │   └── Speedometer.tsx          # Animated SVG 240° speedometer dial with exponential needle damping
+    │   ├── LeaderboardModal.tsx     # Top-10 fastest lap standings & Unicode driver callsign form
+    │   ├── SettingsModal.tsx        # Key rebinding, mixer sliders, Reduce Motion & quality presets
+    │   ├── Minimap.tsx              # Memoized 2D Canvas radar minimap (static/dynamic split)
+    │   └── Speedometer.tsx          # Memoized 2D Canvas 240° gauge with rAF needle damper
     ├── services/
-    │   └── leaderboardApi.ts        # REST API client with automatic localStorage fallback
+    │   └── leaderboardApi.ts        # REST API client submitting lap telemetry & offline fallback
     └── game/
-        ├── types.ts                 # Shared interfaces (GamePhase, HudSnapshot, GhostFrame, Colliders)
-        ├── engine.ts                # Main loop, 3-2-1-GO countdown, combo/ghost logic, suspension & camera
-        ├── physics.ts               # Swept capsule CharacterController, sub-stepping, ramps & friction
+        ├── types.ts                 # Shared interfaces (GamePhase, HudStaticData, HudSnapshot, GhostFrame)
+        ├── gates.ts                 # Shared 7-gate checkpoint geometry used by level builder & server verifier
+        ├── rng.ts                   # Seedable Mulberry32 PRNG for reproducible runs & weather
+        ├── settings.ts              # Safe localStorage settings persistence & defaults
+        ├── engine.ts                # Lean orchestrator: 1/120s fixed accumulator, state interpolation, dev hook
+        ├── input.ts                 # Keyboard bindings, pointer drag, touch inputs & Gamepad API polling
+        ├── camera.ts                # Spring-damped chase camera, orbit, look deltas & trauma shake
+        ├── scoring.ts               # Anti-farming jump diminishing returns, near-miss & boost-pad chains
+        ├── ghost.ts                 # Fixed-sim 20 Hz ghost recorder, localStorage & interpolated playback
+        ├── hudEmitter.ts            # Static track publisher & ~15 Hz throttled HUD store
+        ├── physics.ts               # Swept capsule CharacterController, 8m grid broadphase, crate & ramp solver
         ├── models.ts                # Procedural 3D Scarlet Muscle Sedan, Ghost Rig, Drones, Gates & Crates
-        ├── weather.ts               # Clear/Rain/Fog state machine, sky/lighting blends, rain & mist particles
+        ├── weather.ts               # Clear/Rain/Fog state machine, lighting blends & quality-scaled particles
         ├── level.ts                 # 7-gate Canyon Skyway track layout, colliders, hazards & orbs
         ├── textures.ts              # Procedural CanvasTexture generators (asphalt, chevrons, crate, shadow)
-        └── audio.ts                 # Procedural Web Audio synthesizer (countdown beeps, rain, impacts, combo)
+        └── audio.ts                 # Procedural Web Audio synthesizer (master/music/sfx gains, rain, countdown)
 ```
 
 ---
 
-## 6. Springs, Suspension & Physics Details
+## 7. Springs, Suspension & Fixed-Timestep Physics
 
-Rather than relying on unstable discrete springs (`pos += vel * dt; vel += -k * x * dt`) that can overshoot or explode under variable frame rates (e.g., 120 Hz desktop vs. software WebGL), **every mechanical, suspension, camera, and gauge spring in Apex Strider 3D is implemented as an analytical, frame-rate-independent critically-damped exponential spring-damper**:
-
-$$\text{value}_{t+\Delta t} = \text{lerp}\!\left(\text{value}_t,\ \text{target},\ 1 - e^{-\lambda \Delta t}\right)$$
-
-Implemented via `THREE.MathUtils.damp(current, target, lambda, dt)` in Three.js and `(1 - Math.exp(-lambda * dt))` in 2D UI gauges, where $\lambda$ (in $\text{s}^{-1}$) governs spring stiffness/settling speed with **zero oscillation blowup** at any $\Delta t$.
-
-### Vehicle Suspension & Mechanical Springs (`src/game/engine.ts`)
-
-| Subsystem | Target Behavior | Stiffness ($\lambda$) | Details |
-| :--- | :--- | :---: | :--- |
-| **Longitudinal Pitch Spring** (`bodyPivot.rotation.x`) | Nose lift under speed (`-0.065 rad`) & pitch proportional to vertical velocity while airborne (`clamp(-vy * 0.022, -0.28, 0.28)`) | `10` | Simulates rear suspension squat during acceleration and nose attitude over ramps |
-| **Lateral Body Roll Spring** (`bodyPivot.rotation.z`) | Chassis leans into turns proportional to `steerDelta` and speed (`-steerDelta * min(1, speed/12) * 0.14`) | `10` | Gives tactile weight transfer feedback during high-speed slaloms |
-| **Landing & Jump Squash-Stretch Spring** (`squashY`, `squashXZ`) | Impulse deformation on takeoff (`1.24 / 0.86`), dash (`0.88 / 1.12`), and impact-scaled touchdown compression (`1 - 0.24*w`) | `14` | Exponentially rebounds back to `(1.0, 1.0)` to sell chassis suspension compression |
-| **Front Steering Knuckles** (`steerFL`, `steerFR`) | Wheels pivot smoothly into turn angle (`clamp(steerDelta * 0.45, -0.42, 0.42)`) | `14` | Decouples steering wheel visual snap from chassis yaw rate |
-| **Tire Rotation Integration** (`wheelFL..RR`) | Angular velocity $\omega = v_{\text{horiz}} / r$ ($r = 0.33\text{ m}$) | Direct | Synced identically to Ghost Replay samples |
-
-### Camera Rig & UI Gauge Springs (`src/game/engine.ts`, `src/components/Speedometer.tsx`)
-
-| Subsystem | Target Behavior | Stiffness ($\lambda$) | Details |
-| :--- | :--- | :---: | :--- |
-| **Chase Camera XZ / Y Springs** | Follows vehicle offset behind yaw (`cameraDist = 9.2m`, `cameraPitch = 0.34 rad`) with terrain-floor clamping | `12` (XZ), `10` (Y) | Softer vertical `lambda = 10` lets the car visibly rise and drop during jumps before camera catches up |
-| **Auto-Align Yaw Spring** | Gently swings camera behind velocity vector when speed $> 3.5\text{ m/s}$ in `'dynamic'` mode | `2.2` | Prevents jarring camera snaps during quick counter-steering |
-| **Nitro FOV Boost Spring** | Expands `PerspectiveCamera.fov` from `62°` cruise to `73°` during Dash / Boost Pad (`0.65s`) | `9` | Amplifies perceived velocity without distorting steady-state framing |
-| **Camera Trauma Shake** | Quadratic impact shake (`trauma^2 * 0.42`) decaying linearly at `2.4 / s` | Linear decay (`2.4`) | Triggered on wall collisions, heavy landings, boost pads, and hazard hits |
-| **Speedometer Needle Damper** | `requestAnimationFrame` loop smoothing `displaySpeed` (`dt` clamped to `0.05s`) with `prefers-reduced-motion` bypass | `16` | Eliminates needle jitter across quantized 20 Hz HUD snapshots |
-
-### Swept Capsule `CharacterController` & Weather Traction (`src/game/physics.ts`, `src/game/weather.ts`)
-- **Capsule Geometry & Sub-Stepping:** `radius = 0.72m`, `height = 1.15m`, `stepOffset = 0.5m` (curb/step climbing), executed in **`subSteps = 2`** per frame to prevent wall or ramp tunneling at boost speeds (`28.0 m/s` dash).
-- **Platformer / Stunt Forgiveness:** `0.12s` **coyote time**, `0.14s` **jump buffering**, variable jump height cut on early `Space` release (`-28.0 * dt`), plus mid-air double jump (`12.2 m/s`).
-- **Weather-Coupled Friction & Steering (`surfaceFrictionFactor`):**
-  - **Clear Sky (`1.00`):** Full braking friction (`14.0`), acceleration (`68.0`), and steering response (`steerRate = 13.0`).
-  - **Canyon Fog (`0.88`):** Slightly dampened asphalt grip and cornering bite.
-  - **Light Rain (`0.72`):** Longer drift/slide momentum (`effectiveFriction = groundFriction * 0.72`), reduced launch acceleration (`0.55 + 0.45 * traction`), and looser steering (`steerRate = 11.6`), visually reinforced by specular wet asphalt (`roughness: 0.24`) and tire mist spray.
+- **Fixed-Timestep Accumulator (`1/120 s`):** `StriderGameEngine` steps physics in exact `1/120 s` increments (capped at `8` steps/frame) and linearly interpolates the rendered car pose between `prevPlayerPos`/`prevPlayerYaw` and `currPlayerPos`/`currPlayerYaw`.
+- **Speed-Scaled Sub-Stepping & Broadphase:** `CharacterController.step()` computes `ceil(speed * dt / (radius * 0.5))` substeps (minimum `1`) to prevent wall tunneling even at `28 m/s` dash velocity, querying static colliders through an `8 m` XZ `StaticColliderGrid` without per-frame closure allocations.
+- **Jump & Curb Mechanics:** Keeps `0.12 s` coyote time and `0.14 s` jump buffering; double jumps require `> 0.6 m` ground clearance so late pre-landing presses trigger buffered ground jumps instead of burning double jump. Curb step-ups apply a decaying visual vertical offset (`stepVisualOffsetY`) smoothly damped into the vehicle rig and chase camera.
+- **Analytic Exponential Springs:** Suspension pitch, cornering body roll, squash-and-stretch, chase camera tracking, and speedometer needle damping use `THREE.MathUtils.damp(current, target, lambda, dt)` for frame-rate independence.
+- **Leaderboard Anti-Cheat & Persistence:** `POST /api/leaderboard` accepts Unicode callsigns (`/[^\p{L}\p{N} ._-]/gu`, 2–18 chars), verifies sequential checkpoint passage, frame count (`±5%` at 20 Hz), max horizontal speed (`<= 40 m/s`), and max inter-frame jump (`<= 3 m`), applies per-IP sliding-window rate limiting (`5 req/min`), and persists records via `JsonFileLeaderboardStore` at `DATA_DIR/leaderboard.json` (default `./data`).
 
 ---
 
-## 7. Setup, Commands & API Reference
+## 8. Setup & Scripts
 
 ### Prerequisites
-- **Node.js `22+`** (supports native TypeScript execution for `node server.ts` in production)
+- **Node.js `22+`** (and `DATA_DIR` optional env var; defaults to `./data`)
 
 ### Commands
 ```bash
@@ -152,28 +157,22 @@ npm install
 # 2. Start unified dev server (Express API + Vite SPA on http://localhost:3000)
 npm run dev
 
-# 3. Type-check TypeScript (noEmit)
+# 3. Type-check TypeScript (tsc --noEmit)
 npm run lint
 
-# 4. Build production frontend bundle (dist/)
-npm run build
+# 4. Run Vitest unit & API tests
+npm test
 
-# 5. Run production server on port 3000
+# 5. Run Playwright browser smoke test
+npm run test:e2e
+
+# 6. Build production bundle (dist/) and start production server
+npm run build
 npm start
 ```
 
 ### REST API Endpoints (`server.ts`)
 - `GET /api/health` — Returns `{ ok: true, entries }` health status.
 - `GET /api/leaderboard` — Returns top 10 global entries sorted by `lapTime ASC, score DESC`.
-- `POST /api/leaderboard` — Validates `{ playerName, lapTime, weather, bestCombo, score }`, assigns rank, persists up to 50 records to `/tmp/apex_strider_leaderboard_v1.json`, and returns updated Top-10 standings.
+- `POST /api/leaderboard` — Validates Unicode callsign, `5.00s–600.00s` lap time, and 20 Hz ghost telemetry against `GATE_CONFIGS`, enforces 5 req/min/IP rate limiting, persists up to 50 records in `DATA_DIR/leaderboard.json`, and returns updated Top-10 standings.
 
----
-
-## 8. Future Plans & Engineering Roadmap
-
-1. **Persistent Cloud Database Migration:** Replace the mock `/tmp` JSON leaderboard store in `server.ts` with PostgreSQL (Cloud SQL + Drizzle ORM) or Firestore to preserve player lap records, seasonal leaderboards, and cloud-hosted Ghost Replay binary blobs across server restarts.
-2. **Real-Time Multiplayer & Ghost Lobbies:** Upgrade Express with WebSockets (`ws` / Socket.IO) to stream live position/yaw packets across up to 8 concurrent drivers in shared Canyon Skyway time-trial rooms.
-3. **Server-Side Telemetry & Anti-Cheat Validation:** Have clients submit checkpoint split timestamps and compressed input hashes on lap completion so `POST /api/leaderboard` can verify physics feasibility (`min lap duration`, gate order) before committing Top-10 records.
-4. **Mobile & Gamepad Controls:** Wire an on-screen dual-thumbstick / tilt overlay directly into the existing `setVirtualInput()`, `triggerVirtualJump()`, and `triggerVirtualDash()` hooks on `StriderGameEngine`, plus HTML5 Gamepad API polling.
-5. **Visual & Audio Polish Pass:** Add planar puddle reflections or env-map intensity boosts during `rain`, dynamic engine RPM pitch synthesis tied to `horizSpeed`, and a multi-circuit selector (Night Neon Canyon, Alpine Switchback).
-6. **Automated Regression Suite:** Add Playwright CI end-to-end checks verifying `3-2-1-GO` input lock, weather friction transition, ghost recording/playback, and leaderboard CRUD assertions on every PR.

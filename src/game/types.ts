@@ -14,38 +14,6 @@ export interface LeaderboardEntry {
   recordedAt: string;
 }
 
-export interface SubmitLapPayload {
-  playerName: string;
-  lapTime: number;
-  weather: WeatherType;
-  bestCombo: number;
-  score: number;
-}
-
-export interface MinimapTrackRect {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  kind: 'deck' | 'ramp' | 'moving';
-}
-
-export interface MinimapCheckpoint {
-  index: number;
-  x: number;
-  z: number;
-  cleared: boolean;
-  isFinish: boolean;
-}
-
-export interface MinimapState {
-  playerX: number;
-  playerZ: number;
-  playerYaw: number;
-  trackRects: MinimapTrackRect[];
-  checkpoints: MinimapCheckpoint[];
-}
-
 export interface GhostFrame {
   t: number;
   x: number;
@@ -56,6 +24,47 @@ export interface GhostFrame {
   roll: number;
   steer: number;
   wheelSpin: number;
+}
+
+export interface SubmitLapPayload {
+  playerName: string;
+  lapTime: number;
+  weather: WeatherType;
+  bestCombo: number;
+  score: number;
+  ghostFrames?: GhostFrame[];
+}
+
+export interface MinimapTrackRect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  kind: 'deck' | 'ramp' | 'moving';
+}
+
+export interface MinimapStaticCheckpoint {
+  index: number;
+  x: number;
+  z: number;
+  isFinish: boolean;
+}
+
+export interface HudStaticData {
+  totalLaps: number;
+  totalCheckpoints: number;
+  totalOrbs: number;
+  maxHealth: number;
+  trackRects: MinimapTrackRect[];
+  checkpoints: MinimapStaticCheckpoint[];
+}
+
+export interface MinimapDynamicState {
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  clearedCheckpoints: boolean[];
+  movingRects: MinimapTrackRect[];
 }
 
 export interface BestLapGhostData {
@@ -73,14 +82,10 @@ export interface HudSnapshot {
   currentLapTime: number;
   speed: number;
   currentLap: number;
-  totalLaps: number;
   circuitsCompleted: number;
   checkpointIndex: number;
-  totalCheckpoints: number;
   orbsCollected: number;
-  totalOrbs: number;
   health: number;
-  maxHealth: number;
   dashCooldownRatio: number; // 0 = ready, 1 = cooling down
   score: number;
   combo: number;
@@ -96,7 +101,7 @@ export interface HudSnapshot {
   ghostEnabled: boolean;
   countdownValue: number | null;
   goBannerActive: boolean;
-  minimap: MinimapState;
+  minimap: MinimapDynamicState;
 }
 
 export interface AabbCollider {

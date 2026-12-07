@@ -5,19 +5,49 @@
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private rainSource: AudioBufferSourceNode | null = null;
   private muted = false;
+  private masterVolume = 0.85;
+  private musicVolume = 0.65;
+  private sfxVolume = 0.9;
   private stepTimer = 0;
 
   public isMuted(): boolean {
     return this.muted;
   }
 
+  public setVolumes(master: number, music: number, sfx: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, master));
+    this.musicVolume = Math.max(0, Math.min(1, music));
+    this.sfxVolume = Math.max(0, Math.min(1, sfx));
+    if (this.ctx) {
+      if (this.masterGain) {
+        this.masterGain.gain.setTargetAtTime(
+          this.muted ? 0 : 0.45 * this.masterVolume,
+          this.ctx.currentTime,
+          0.02,
+        );
+      }
+      if (this.sfxGain) {
+        this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.02);
+      }
+      if (this.musicGain) {
+        this.musicGain.gain.setTargetAtTime(this.musicVolume, this.ctx.currentTime, 0.02);
+      }
+    }
+  }
+
   public setMuted(mute: boolean): void {
     this.muted = mute;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(mute ? 0 : 0.38, this.ctx.currentTime, 0.02);
+      this.masterGain.gain.setTargetAtTime(
+        mute ? 0 : 0.45 * this.masterVolume,
+        this.ctx.currentTime,
+        0.02,
+      );
     }
     if (mute && this.rainGain && this.ctx) {
       this.rainGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
@@ -32,12 +62,22 @@ export class GameAudio {
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.38;
+      this.masterGain.gain.value = this.muted ? 0 : 0.45 * this.masterVolume;
       this.masterGain.connect(this.ctx.destination);
+
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.sfxVolume;
+      this.sfxGain.connect(this.masterGain);
+
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = this.musicVolume;
+      this.musicGain.connect(this.masterGain);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -81,7 +121,7 @@ export class GameAudio {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     osc.start(now);
     osc.stop(now + 0.06);
   }
@@ -100,7 +140,7 @@ export class GameAudio {
     gain.gain.setValueAtTime(0.22, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     osc.start(now);
     osc.stop(now + 0.17);
   }
@@ -118,7 +158,7 @@ export class GameAudio {
     gain.gain.setValueAtTime(0.28 * weight, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     osc.start(now);
     osc.stop(now + 0.15);
   }
@@ -150,7 +190,7 @@ export class GameAudio {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     noise.start(now);
   }
 
@@ -168,7 +208,7 @@ export class GameAudio {
       gain.gain.setValueAtTime(0.11, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
       osc.connect(gain);
-      gain.connect(this.masterGain!);
+      gain.connect(this.sfxGain || this.masterGain!);
       osc.start(t);
       osc.stop(t + 0.17);
     });
@@ -187,7 +227,7 @@ export class GameAudio {
     gain.gain.setValueAtTime(0.14 * weight, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     osc.start(now);
     osc.stop(now + 0.11);
   }
@@ -206,7 +246,7 @@ export class GameAudio {
     gain.gain.setValueAtTime(0.2, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     osc.start(now);
     osc.stop(now + 0.19);
   }
@@ -227,7 +267,7 @@ export class GameAudio {
       gain.gain.setValueAtTime(0.16, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
       osc.connect(gain);
-      gain.connect(this.masterGain!);
+      gain.connect(this.sfxGain || this.masterGain!);
       osc.start(t);
       osc.stop(t + 0.15);
     });
@@ -246,7 +286,7 @@ export class GameAudio {
       gain.gain.setValueAtTime(0.18, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
       osc.connect(gain);
-      gain.connect(this.masterGain!);
+      gain.connect(this.sfxGain || this.masterGain!);
       osc.start(t);
       osc.stop(t + 0.25);
     });
@@ -264,7 +304,7 @@ export class GameAudio {
     gain.gain.setValueAtTime(0.32, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     osc.start(now);
     osc.stop(now + 0.29);
   }
@@ -283,7 +323,7 @@ export class GameAudio {
       gain.gain.setValueAtTime(0.22, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
       osc.connect(gain);
-      gain.connect(this.masterGain!);
+      gain.connect(this.sfxGain || this.masterGain!);
       osc.start(t);
       osc.stop(t + 0.46);
     });
@@ -304,7 +344,7 @@ export class GameAudio {
     gain.gain.setValueAtTime(isGo ? 0.24 : 0.18, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     osc.start(now);
     osc.stop(now + dur + 0.01);
   }
@@ -335,7 +375,7 @@ export class GameAudio {
 
       source.connect(filter);
       filter.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.musicGain || this.masterGain);
       source.start();
 
       this.rainSource = source;
@@ -343,7 +383,7 @@ export class GameAudio {
     }
 
     if (this.rainGain) {
-      const target = active && !this.muted ? Math.max(0, rainWeight) * 0.09 : 0;
+      const target = active && !this.muted ? Math.max(0, rainWeight) * 0.12 : 0;
       this.rainGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
     }
   }
@@ -361,6 +401,14 @@ export class GameAudio {
     if (this.rainGain) {
       this.rainGain.disconnect();
       this.rainGain = null;
+    }
+    if (this.sfxGain) {
+      this.sfxGain.disconnect();
+      this.sfxGain = null;
+    }
+    if (this.musicGain) {
+      this.musicGain.disconnect();
+      this.musicGain = null;
     }
     if (this.ctx) {
       void this.ctx.close();

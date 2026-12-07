@@ -1,4 +1,4 @@
-import { LeaderboardEntry, SubmitLapPayload } from '../game/types';
+import { GhostFrame, LeaderboardEntry, SubmitLapPayload } from '../game/types';
 
 export interface LeaderboardFetchResult {
   entries: LeaderboardEntry[];
@@ -14,6 +14,7 @@ export interface LeaderboardSubmitResult {
 }
 
 const FALLBACK_STORAGE_KEY = 'apex_strider_global_leaderboard_fallback';
+const UNICODE_NAME_DISALLOWED = /[^\p{L}\p{N} ._-]/gu;
 
 const DEFAULT_FALLBACK_ENTRIES: LeaderboardEntry[] = [
   {
@@ -120,6 +121,29 @@ function writeFallbackEntries(entries: LeaderboardEntry[]): void {
   }
 }
 
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function compactGhostFrames(frames?: GhostFrame[]): GhostFrame[] | undefined {
+  if (!Array.isArray(frames) || frames.length === 0) return undefined;
+  return frames.map((f) => ({
+    t: round3(f.t),
+    x: round3(f.x),
+    y: round3(f.y),
+    z: round3(f.z),
+    yaw: round3(f.yaw),
+    pitch: round3(f.pitch),
+    roll: round3(f.roll),
+    steer: round3(f.steer),
+    wheelSpin: round3(f.wheelSpin),
+  }));
+}
+
+export function sanitizeCallsign(name: string): string {
+  return name.replace(UNICODE_NAME_DISALLOWED, '').trim().slice(0, 18);
+}
+
 export async function fetchGlobalLeaderboard(): Promise<LeaderboardFetchResult> {
   try {
     const res = await fetch('/api/leaderboard', {
@@ -147,10 +171,7 @@ export async function fetchGlobalLeaderboard(): Promise<LeaderboardFetchResult> 
 export async function submitLapResult(
   payload: SubmitLapPayload,
 ): Promise<LeaderboardSubmitResult> {
-  const sanitizedName = payload.playerName
-    .replace(/[^a-zA-Z0-9 ._-]/g, '')
-    .trim()
-    .slice(0, 18);
+  const sanitizedName = sanitizeCallsign(payload.playerName);
 
   if (sanitizedName.length < 2) {
     throw new Error('Driver callsign must be 2 to 18 characters.');
@@ -166,6 +187,7 @@ export async function submitLapResult(
       body: JSON.stringify({
         ...payload,
         playerName: sanitizedName,
+        ghostFrames: compactGhostFrames(payload.ghostFrames),
       }),
     });
 
@@ -192,12 +214,11 @@ export async function submitLapResult(
       source: 'server',
     };
   } catch (err) {
-    // Only fall back when the network or static preview lacks /api/leaderboard
     if (err instanceof TypeError || (err instanceof Error && err.message.includes('Failed to fetch'))) {
       const current = readFallbackEntries();
       const entry: LeaderboardEntry = {
         id: `local-${Date.now()}`,
-        playerName: sanitizedName.toUpperCase(),
+        playerName: sanitizedName,
         lapTime: Math.round(payload.lapTime * 100) / 100,
         weather: payload.weather,
         bestCombo: payload.bestCombo,
