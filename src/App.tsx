@@ -49,6 +49,8 @@ const INITIAL_HUD: HudSnapshot = {
   cameraMode: 'dynamic',
   ghostAvailable: false,
   ghostEnabled: true,
+  countdownValue: null,
+  goBannerActive: false,
   minimap: {
     playerX: 0,
     playerZ: 12,
@@ -232,8 +234,8 @@ export default function App() {
         </div>
       )}
 
-      {/* ACTIVE GAMEPLAY PERIMETER HUD (>= 85% Playfield Unobstructed) */}
-      {hud.phase === 'playing' && (
+      {/* ACTIVE GAMEPLAY & COUNTDOWN PERIMETER HUD (>= 85% Playfield Unobstructed) */}
+      {(hud.phase === 'playing' || hud.phase === 'countdown') && (
         <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4 sm:p-5">
           {/* Top Perimeter Row */}
           <div className="flex items-start justify-between gap-4">
@@ -427,6 +429,52 @@ export default function App() {
               <Minimap minimap={hud.minimap} />
             </div>
           </div>
+
+          {/* Centered 3-2-1-GO Start Sequence Overlay */}
+          {(hud.phase === 'countdown' || hud.goBannerActive) && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-700/80 bg-slate-950/88 px-10 py-6 shadow-2xl">
+                {hud.phase === 'countdown' && (
+                  <>
+                    <div className="flex items-center gap-2.5" aria-hidden="true">
+                      {[3, 2, 1].map((light) => {
+                        const lit = (hud.countdownValue ?? 0) <= light;
+                        return (
+                          <span
+                            key={light}
+                            className={`h-3.5 w-3.5 rounded-full border ${
+                              lit
+                                ? 'border-amber-300 bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.75)]'
+                                : 'border-slate-700 bg-slate-800'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div
+                      className="text-6xl leading-none font-black tracking-tight text-amber-400 tabular-nums"
+                      role="status"
+                      aria-live="assertive"
+                    >
+                      {hud.countdownValue}
+                    </div>
+                    <div className="text-xs font-bold tracking-widest text-slate-300 uppercase">
+                      Hold Position · Controls Armed on GO
+                    </div>
+                  </>
+                )}
+                {hud.goBannerActive && hud.phase === 'playing' && (
+                  <div
+                    className="text-6xl leading-none font-black tracking-tight text-emerald-400"
+                    role="status"
+                    aria-live="assertive"
+                  >
+                    GO!
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Bottom Perimeter: Nitro Bar, Controls Hint & Circular Speedometer */}
           <div className="flex items-end justify-between gap-4">

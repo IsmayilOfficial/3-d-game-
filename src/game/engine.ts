@@ -100,6 +100,9 @@ export class StriderGameEngine {
   private shakeTrauma = 0;
   private titlePanAngle = 0;
   private boostFovTimer = 0;
+  private countdownTimer = 0;
+  private countdownLastStep = 3;
+  private goBannerTimer = 0;
 
   // Input state
   private heldKeys = new Set<string>();
@@ -326,6 +329,9 @@ export class StriderGameEngine {
     ) {
       return;
     }
+    if (document.querySelector('[role="dialog"]')) {
+      return;
+    }
 
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
       e.preventDefault();
@@ -410,7 +416,16 @@ export class StriderGameEngine {
   public startGame(): void {
     this.audio.unlock();
     this.resetRunState();
-    this.phase = 'playing';
+    this.heldKeys.clear();
+    this.jumpJustPressed = false;
+    this.dashJustPressed = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveZ = 0;
+    this.countdownTimer = 3.0;
+    this.countdownLastStep = 3;
+    this.goBannerTimer = 0;
+    this.phase = 'countdown';
+    this.audio.playCountdownBeep(false);
     this.emitHud();
   }
 
@@ -488,6 +503,9 @@ export class StriderGameEngine {
     this.cameraPitch = 0.34;
     this.shakeTrauma = 0;
     this.boostFovTimer = 0;
+    this.countdownTimer = 0;
+    this.countdownLastStep = 3;
+    this.goBannerTimer = 0;
     this.bestRunLapTime = null;
     this.lastCompletedLapTime = null;
 
@@ -1371,6 +1389,11 @@ export class StriderGameEngine {
       cameraMode: this.cameraMode,
       ghostAvailable: this.bestLapGhost !== null,
       ghostEnabled: this.ghostEnabled,
+      countdownValue:
+        this.phase === 'countdown'
+          ? Math.max(1, Math.min(3, Math.ceil(this.countdownTimer)))
+          : null,
+      goBannerActive: this.phase === 'playing' && this.goBannerTimer > 0,
       minimap: {
         playerX: this.controller.position.x,
         playerZ: this.controller.position.z,
@@ -1403,9 +1426,43 @@ export class StriderGameEngine {
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    const wallDt = Math.min(Math.max(rawDt, 0.001), 0.25);
     const totalTime = now * 0.001;
 
-    if (this.phase === 'playing') {
+    if (this.phase === 'countdown') {
+      this.ghostRig.root.visible = false;
+      this.audio.updateWeatherAudio(0, false);
+      this.weather.update(dt, this.controller.position, false);
+      this.updateMovingWorld(dt, totalTime);
+      this.updatePlayerVisuals(dt);
+      this.updateParticles(dt);
+
+      // Discard any buffered inputs until GO!
+      this.jumpJustPressed = false;
+      this.dashJustPressed = false;
+
+      const prevStep = this.countdownLastStep;
+      this.countdownTimer = Math.max(0, this.countdownTimer - wallDt);
+      const nextStep = Math.max(0, Math.ceil(this.countdownTimer));
+
+      if (this.countdownTimer <= 0) {
+        this.phase = 'playing';
+        this.goBannerTimer = 0.75;
+        this.audio.playCountdownBeep(true);
+        this.spawnBurst(this.controller.position, 0x38bdf8, 12, 6.5);
+        this.emitHud();
+      } else if (nextStep !== prevStep) {
+        this.countdownLastStep = nextStep;
+        this.audio.playCountdownBeep(false);
+        this.emitHud();
+      }
+    } else if (this.phase === 'playing') {
+      if (this.goBannerTimer > 0) {
+        this.goBannerTimer = Math.max(0, this.goBannerTimer - wallDt);
+        if (this.goBannerTimer === 0) {
+          this.emitHud();
+        }
+      }
       if (this.hitstopTimer > 0) {
         this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       } else {

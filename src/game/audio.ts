@@ -289,6 +289,26 @@ export class GameAudio {
     });
   }
 
+  public playCountdownBeep(isGo: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isGo ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isGo ? 880 : 440, now);
+    if (isGo) {
+      osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.16);
+    }
+    const dur = isGo ? 0.28 : 0.14;
+    gain.gain.setValueAtTime(isGo ? 0.24 : 0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
+  }
+
   public updateWeatherAudio(rainWeight: number, active: boolean): void {
     if (!this.ctx || !this.masterGain) return;
     if (!this.rainSource && rainWeight > 0.02 && active && !this.muted) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type GamePhase = 'title' | 'playing' | 'paused' | 'victory' | 'gameover';
+export type GamePhase = 'title' | 'countdown' | 'playing' | 'paused' | 'victory' | 'gameover';
 
 export type WeatherType = 'clear' | 'rain' | 'fog';
 
@@ -94,6 +94,8 @@ export interface HudSnapshot {
   cameraMode: 'chase' | 'dynamic';
   ghostAvailable: boolean;
   ghostEnabled: boolean;
+  countdownValue: number | null;
+  goBannerActive: boolean;
   minimap: MinimapState;
 }
 
