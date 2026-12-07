@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   Film,
+  Gauge,
   Ghost,
   Pause,
   Play,
@@ -694,6 +695,14 @@ export default function App() {
                 <span className="text-[11px] font-bold text-sky-300 tabular-nums">
                   {hud.speed} KM/H
                 </span>
+                {hud.replaySpeed === 0.25 && (
+                  <>
+                    <span className="h-3.5 w-px bg-slate-700" />
+                    <span className="text-[11px] font-extrabold tracking-wider text-amber-300 uppercase">
+                      SLOW-MO 0.25x
+                    </span>
+                  </>
+                )}
               </div>
             ) : (
               <div />
@@ -816,6 +825,23 @@ export default function App() {
                         </button>
                       ))}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.toggleReplaySlowMo()}
+                      aria-pressed={hud.replaySpeed === 0.25}
+                      aria-label="Toggle Slow-Mo 0.25x"
+                      title="Toggle 0.25x Slow-Mo highlight playback"
+                      className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold tracking-wide uppercase transition-colors ${
+                        hud.replaySpeed === 0.25
+                          ? 'border-amber-400 bg-amber-500 text-slate-950'
+                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-amber-300'
+                      }`}
+                    >
+                      <Gauge className="h-3.5 w-3.5" />
+                      <span>SLOW-MO</span>
+                      <span className="tabular-nums opacity-85">0.25x</span>
+                    </button>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1">

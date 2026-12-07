@@ -151,6 +151,7 @@ export class StriderGameEngine {
   private replayCursor = 0;
   private replayPaused = false;
   private replaySpeed = 1;
+  private replayPreSlowMoSpeed = 1;
   private replayCameraPreset: ReplayCameraPreset = 'auto';
   private replayPhotoMode = false;
   private replaySourcePhase: 'victory' | 'gameover' = 'victory';
@@ -616,6 +617,7 @@ export class StriderGameEngine {
     this.replayCursor = 0;
     this.replayPaused = false;
     this.replaySpeed = 1;
+    this.replayPreSlowMoSpeed = 1;
     this.replayCameraPreset = 'auto';
     this.replayPhotoMode = false;
     this.phase = 'replay';
@@ -709,7 +711,25 @@ export class StriderGameEngine {
 
   public setReplaySpeed(speed: number): void {
     if (this.phase !== 'replay') return;
-    this.replaySpeed = speed === 0.5 || speed === 2 ? speed : 1;
+    this.replaySpeed =
+      speed === 0.25 || speed === 0.5 || speed === 2 ? speed : 1;
+    if (this.replaySpeed !== 0.25) {
+      this.replayPreSlowMoSpeed = this.replaySpeed;
+    }
+    this.emitHud();
+  }
+
+  public toggleReplaySlowMo(): void {
+    if (this.phase !== 'replay') return;
+    if (this.replaySpeed === 0.25) {
+      this.replaySpeed =
+        this.replayPreSlowMoSpeed === 0.5 || this.replayPreSlowMoSpeed === 2
+          ? this.replayPreSlowMoSpeed
+          : 1;
+    } else {
+      this.replayPreSlowMoSpeed = this.replaySpeed;
+      this.replaySpeed = 0.25;
+    }
     this.emitHud();
   }
 
@@ -1611,15 +1631,12 @@ export class StriderGameEngine {
       );
       _renderPos.set(this.replaySample.x, this.replaySample.y, this.replaySample.z);
 
-      this.weather.update(frozen ? 0 : renderDt, _renderPos, false);
+      const replayVisualDt = frozen ? 0 : renderDt * this.replaySpeed;
+      this.weather.update(replayVisualDt, _renderPos, false);
       this.audio.updateWeatherAudio(this.weather.getRainWeight(), !frozen);
-      this.updateMovingWorld(
-        frozen ? 0 : renderDt * this.replaySpeed,
-        this.replayTime,
-        false,
-      );
-      this.updateParticles(frozen ? 0 : renderDt);
-      this.updateReplayVisuals(frozen ? 0 : renderDt, this.replaySample);
+      this.updateMovingWorld(replayVisualDt, this.replayTime, false);
+      this.updateParticles(replayVisualDt);
+      this.updateReplayVisuals(replayVisualDt, this.replaySample);
 
       if (reachedEnd || this.hudEmitter.tickThrottle(renderDt)) {
         this.emitHud();

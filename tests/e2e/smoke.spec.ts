@@ -83,6 +83,15 @@ test('runs cinematic replay mode with camera presets and transport controls', as
   await expect(page.getByText('HOOD CAM')).toBeVisible();
 
   await page.getByRole('button', { name: /^2x$/i }).click();
+
+  const slowMoBtn = page.getByRole('button', { name: /toggle slow-mo 0\.25x/i });
+  await expect(slowMoBtn).toHaveAttribute('aria-pressed', 'false');
+  await slowMoBtn.click();
+  await expect(slowMoBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('SLOW-MO 0.25x')).toBeVisible();
+  await slowMoBtn.click();
+  await expect(slowMoBtn).toHaveAttribute('aria-pressed', 'false');
+
   await page.getByRole('button', { name: /restart replay from beginning/i }).click();
 
   // Exit replay back to post-race results modal and verify Replay CTA button
