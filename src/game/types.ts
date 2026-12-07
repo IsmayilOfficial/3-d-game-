@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 
-export type GamePhase = 'title' | 'countdown' | 'playing' | 'paused' | 'victory' | 'gameover';
+export type GamePhase =
+  | 'title'
+  | 'countdown'
+  | 'playing'
+  | 'paused'
+  | 'victory'
+  | 'gameover'
+  | 'replay';
+
+export type ReplayCameraPreset = 'auto' | 'chase' | 'trackside' | 'helicopter' | 'hood';
 
 export type WeatherType = 'clear' | 'rain' | 'fog';
 
@@ -101,6 +110,12 @@ export interface HudSnapshot {
   ghostEnabled: boolean;
   countdownValue: number | null;
   goBannerActive: boolean;
+  replayAvailable: boolean;
+  replayTime: number;
+  replayDuration: number;
+  replayPaused: boolean;
+  replaySpeed: number;
+  replayCameraPreset: ReplayCameraPreset;
   minimap: MinimapDynamicState;
 }
 

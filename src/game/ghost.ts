@@ -5,9 +5,62 @@ import { BestLapGhostData, GamePhase, GhostFrame } from './types';
 
 const GHOST_STORAGE_KEY = 'apex_strider_best_lap_ghost';
 const SAMPLE_INTERVAL = 0.05;
+const MAX_LAP_FRAMES = 12000;
+const MAX_RUN_FRAMES = 24000;
+
+export interface ReplayCarSample {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  steer: number;
+  wheelSpin: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  speed: number;
+}
+
+export function createReplayCarSample(): ReplayCarSample {
+  return {
+    x: 0,
+    y: 0.25,
+    z: 12,
+    yaw: Math.PI,
+    pitch: 0,
+    roll: 0,
+    steer: 0,
+    wheelSpin: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    speed: 0,
+  };
+}
+
+function captureFrame(
+  time: number,
+  controller: CharacterController,
+  playerRig: PlayerRig,
+): GhostFrame {
+  return {
+    t: time,
+    x: controller.position.x,
+    y: controller.position.y,
+    z: controller.position.z,
+    yaw: controller.yaw,
+    pitch: playerRig.bodyPivot.rotation.x,
+    roll: playerRig.bodyPivot.rotation.z,
+    steer: playerRig.steerFL.rotation.y,
+    wheelSpin: playerRig.wheelFL.rotation.x,
+  };
+}
 
 /**
- * Records fixed-simulation-time Ghost Replay frames and interpolates playback on best laps.
+ * Records fixed-simulation-time Ghost Replay frames and interpolates playback on best laps
+ * as well as full post-race cinematic replays.
  */
 export class GhostManager {
   public lapElapsedTime = 0;
@@ -18,7 +71,10 @@ export class GhostManager {
   public ghostEnabled = true;
 
   private currentLapFrames: GhostFrame[] = [];
+  private fullRunFrames: GhostFrame[] = [];
   private recordAccumulator = 0;
+  private runRecordAccumulator = 0;
+  private runElapsedTime = 0;
   private playbackCursor = 0;
   private readonly ghostRig: GhostRig;
 
@@ -31,6 +87,9 @@ export class GhostManager {
     this.bestRunLapTime = null;
     this.lastCompletedLapTime = null;
     this.bestRunLapFrames = [];
+    this.fullRunFrames = [];
+    this.runRecordAccumulator = 0;
+    this.runElapsedTime = 0;
   }
 
   public resetLap(controller: CharacterController, playerRig: PlayerRig): void {
@@ -39,6 +98,12 @@ export class GhostManager {
     this.recordAccumulator = 0;
     this.playbackCursor = 0;
     this.recordSample(controller, playerRig, true);
+    if (this.fullRunFrames.length === 0) {
+      this.fullRunFrames.push(captureFrame(0, controller, playerRig));
+    } else {
+      // Record immediate post-lap-reset spawn frame so full-run replay snaps cleanly to start plaza
+      this.fullRunFrames.push(captureFrame(this.runElapsedTime, controller, playerRig));
+    }
   }
 
   public toggle(): boolean {
@@ -55,11 +120,21 @@ export class GhostManager {
 
   public advanceFixedStep(dt: number, controller: CharacterController, playerRig: PlayerRig): void {
     this.lapElapsedTime += dt;
+    this.runElapsedTime += dt;
     this.recordAccumulator += dt;
+    this.runRecordAccumulator += dt;
+
     // Fixed 20 Hz (every 0.05 s of simulation time)
     if (this.recordAccumulator >= SAMPLE_INTERVAL - 1e-6) {
       this.recordAccumulator -= SAMPLE_INTERVAL;
       this.recordSample(controller, playerRig, true);
+    }
+
+    if (this.runRecordAccumulator >= SAMPLE_INTERVAL - 1e-6) {
+      this.runRecordAccumulator -= SAMPLE_INTERVAL;
+      if (this.fullRunFrames.length < MAX_RUN_FRAMES) {
+        this.fullRunFrames.push(captureFrame(this.runElapsedTime, controller, playerRig));
+      }
     }
   }
 
@@ -69,18 +144,22 @@ export class GhostManager {
     force: boolean,
   ): void {
     if (!force && this.recordAccumulator < SAMPLE_INTERVAL) return;
-    if (this.currentLapFrames.length >= 12000) return;
-    this.currentLapFrames.push({
-      t: this.lapElapsedTime,
-      x: controller.position.x,
-      y: controller.position.y,
-      z: controller.position.z,
-      yaw: controller.yaw,
-      pitch: playerRig.bodyPivot.rotation.x,
-      roll: playerRig.bodyPivot.rotation.z,
-      steer: playerRig.steerFL.rotation.y,
-      wheelSpin: playerRig.wheelFL.rotation.x,
-    });
+    if (this.currentLapFrames.length >= MAX_LAP_FRAMES) return;
+    this.currentLapFrames.push(captureFrame(this.lapElapsedTime, controller, playerRig));
+  }
+
+  public finalizeRunSample(
+    runElapsedTime: number,
+    controller: CharacterController,
+    playerRig: PlayerRig,
+  ): void {
+    const last = this.fullRunFrames[this.fullRunFrames.length - 1];
+    if (
+      this.fullRunFrames.length < MAX_RUN_FRAMES &&
+      (!last || Math.abs(runElapsedTime - last.t) > 1e-4)
+    ) {
+      this.fullRunFrames.push(captureFrame(runElapsedTime, controller, playerRig));
+    }
   }
 
   public finalizeLap(controller: CharacterController, playerRig: PlayerRig): void {
@@ -103,6 +182,104 @@ export class GhostManager {
       };
       this.saveBestLapGhost(this.bestLapGhost);
     }
+  }
+
+  public getReplayFrames(): GhostFrame[] {
+    if (this.fullRunFrames.length >= 2) return this.fullRunFrames;
+    if (this.bestRunLapFrames.length >= 2) return this.bestRunLapFrames;
+    if (this.bestLapGhost && this.bestLapGhost.frames.length >= 2) {
+      return this.bestLapGhost.frames;
+    }
+    return [];
+  }
+
+  public hasReplayAvailable(): boolean {
+    return this.getReplayFrames().length >= 2;
+  }
+
+  /**
+   * Samples an interpolated vehicle pose & finite-difference velocity at replay time `t`.
+   * Snaps across lap resets / checkpoint respawns when frame displacement exceeds 10 m.
+   */
+  public static sampleFrameAt(
+    frames: readonly GhostFrame[],
+    t: number,
+    out: ReplayCarSample,
+    cursorHint = 0,
+  ): number {
+    if (frames.length === 0) return 0;
+    if (frames.length === 1) {
+      const f = frames[0];
+      out.x = f.x;
+      out.y = f.y;
+      out.z = f.z;
+      out.yaw = f.yaw;
+      out.pitch = f.pitch;
+      out.roll = f.roll;
+      out.steer = f.steer;
+      out.wheelSpin = f.wheelSpin;
+      out.vx = 0;
+      out.vy = 0;
+      out.vz = 0;
+      out.speed = 0;
+      return 0;
+    }
+
+    let cursor = Math.max(0, Math.min(cursorHint, frames.length - 2));
+    if (t < frames[cursor].t) {
+      cursor = 0;
+    }
+    while (cursor < frames.length - 2 && frames[cursor + 1].t <= t) {
+      cursor++;
+    }
+
+    const f0 = frames[cursor];
+    const f1 = frames[Math.min(cursor + 1, frames.length - 1)];
+    const span = Math.max(1e-5, f1.t - f0.t);
+    const alpha = THREE.MathUtils.clamp((t - f0.t) / span, 0, 1);
+
+    const dx = f1.x - f0.x;
+    const dy = f1.y - f0.y;
+    const dz = f1.z - f0.z;
+    const horizDist = Math.hypot(dx, dz);
+
+    // Avoid smearing across the map on lap teleports or checkpoint respawns
+    if (horizDist > 10) {
+      const src = alpha < 0.5 ? f0 : f1;
+      out.x = src.x;
+      out.y = src.y;
+      out.z = src.z;
+      out.yaw = src.yaw;
+      out.pitch = src.pitch;
+      out.roll = src.roll;
+      out.steer = src.steer;
+      out.wheelSpin = src.wheelSpin;
+      out.vx = 0;
+      out.vy = 0;
+      out.vz = 0;
+      out.speed = 0;
+      return cursor;
+    }
+
+    out.x = THREE.MathUtils.lerp(f0.x, f1.x, alpha);
+    out.y = THREE.MathUtils.lerp(f0.y, f1.y, alpha);
+    out.z = THREE.MathUtils.lerp(f0.z, f1.z, alpha);
+
+    let yawDiff = f1.yaw - f0.yaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    out.yaw = f0.yaw + yawDiff * alpha;
+
+    out.pitch = THREE.MathUtils.lerp(f0.pitch, f1.pitch, alpha);
+    out.roll = THREE.MathUtils.lerp(f0.roll, f1.roll, alpha);
+    out.steer = THREE.MathUtils.lerp(f0.steer, f1.steer, alpha);
+    out.wheelSpin = THREE.MathUtils.lerp(f0.wheelSpin, f1.wheelSpin, alpha);
+
+    out.vx = dx / span;
+    out.vy = dy / span;
+    out.vz = dz / span;
+    out.speed = Math.hypot(out.vx, out.vz);
+    return cursor;
   }
 
   public updatePlayback(phase: GamePhase): void {

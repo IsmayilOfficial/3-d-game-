@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { createReplayCarSample, GhostManager } from '../../src/game/ghost';
 import { CharacterController, CharacterInput } from '../../src/game/physics';
 import { ScoringManager } from '../../src/game/scoring';
-import { AabbCollider, RampCollider } from '../../src/game/types';
+import { AabbCollider, GhostFrame, RampCollider } from '../../src/game/types';
 
 function makeInput(overrides: Partial<CharacterInput> = {}): CharacterInput {
   return {
@@ -205,5 +206,26 @@ describe('ScoringManager anti-farming & chaining', () => {
     expect(b1.label).toBe('BOOST SURGE');
     expect(b2.label).toBe('BOOST CHAIN x2');
     expect(b2.pointsAdded).toBeGreaterThan(b1.pointsAdded);
+  });
+});
+
+describe('GhostManager replay sampling', () => {
+  it('interpolates vehicle pose and speed smoothly and snaps cleanly across lap-reset teleports', () => {
+    const frames: GhostFrame[] = [
+      { t: 0.0, x: 0, y: 0.25, z: 12, yaw: Math.PI, pitch: 0, roll: 0, steer: 0, wheelSpin: 0 },
+      { t: 0.5, x: 0, y: 0.25, z: 2, yaw: Math.PI, pitch: -0.05, roll: 0.04, steer: 0.1, wheelSpin: 2 },
+      // Sudden lap reset teleport (> 10m jump: 2 -> -20)
+      { t: 0.55, x: 0, y: 0.25, z: -20, yaw: Math.PI, pitch: 0, roll: 0, steer: 0, wheelSpin: 2 },
+    ];
+    const sample = createReplayCarSample();
+
+    GhostManager.sampleFrameAt(frames, 0.25, sample, 0);
+    expect(sample.z).toBeCloseTo(7, 4);
+    expect(sample.speed).toBeCloseTo(20, 4);
+
+    // During teleport interval, snap cleanly instead of smearing velocity
+    GhostManager.sampleFrameAt(frames, 0.54, sample, 0);
+    expect(sample.z).toBe(-20);
+    expect(sample.speed).toBe(0);
   });
 });

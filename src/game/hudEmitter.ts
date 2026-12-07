@@ -42,6 +42,12 @@ export const INITIAL_HUD_SNAPSHOT: HudSnapshot = {
   ghostEnabled: true,
   countdownValue: null,
   goBannerActive: false,
+  replayAvailable: false,
+  replayTime: 0,
+  replayDuration: 0,
+  replayPaused: false,
+  replaySpeed: 1,
+  replayCameraPreset: 'auto',
   minimap: {
     playerX: 0,
     playerZ: 12,

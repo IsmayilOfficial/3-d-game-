@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GameAudio } from './audio';
 import { CameraRigController } from './camera';
-import { GhostManager } from './ghost';
+import { createReplayCarSample, GhostManager, ReplayCarSample } from './ghost';
 import { HudEmitter } from './hudEmitter';
 import { InputManager } from './input';
 import { buildLevel, BuiltLevel } from './level';
@@ -18,7 +18,7 @@ import { SeededRng } from './rng';
 import { ScoringManager } from './scoring';
 import { GameSettings, loadSettings, saveSettings } from './settings';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
-import { GamePhase, GhostFrame, MinimapTrackRect } from './types';
+import { GamePhase, GhostFrame, MinimapTrackRect, ReplayCameraPreset } from './types';
 import { WeatherSystem } from './weather';
 
 // Pre-allocated math helpers (zero GC in render loop)
@@ -62,6 +62,8 @@ export interface DebugGameHook {
   start: (options?: { seed?: number; skipCountdown?: boolean }) => void;
   pause: () => void;
   resume: () => void;
+  startReplay: () => void;
+  exitReplay: () => void;
   setSeed: (seed: number) => void;
   getState: () => DebugGameState;
 }
@@ -138,6 +140,17 @@ export class StriderGameEngine {
   private countdownTimer = 0;
   private countdownLastStep = 3;
   private goBannerTimer = 0;
+
+  // Cinematic replay state
+  private replayFrames: GhostFrame[] = [];
+  private replayTime = 0;
+  private replayDuration = 0;
+  private replayCursor = 0;
+  private replayPaused = false;
+  private replaySpeed = 1;
+  private replayCameraPreset: ReplayCameraPreset = 'auto';
+  private replaySourcePhase: 'victory' | 'gameover' = 'victory';
+  private readonly replaySample: ReplayCarSample = createReplayCarSample();
 
   constructor(container: HTMLElement, hudEmitter?: HudEmitter) {
     this.container = container;
@@ -310,8 +323,13 @@ export class StriderGameEngine {
         },
         onStartFromTitle: () => this.startGame(),
         onRespawn: () => this.respawnAtCheckpoint(),
-        onToggleCameraMode: () => this.toggleCameraMode(),
+        onToggleCameraMode: () => {
+          if (this.phase === 'replay') this.cycleReplayCamera();
+          else this.toggleCameraMode();
+        },
         onToggleGhost: () => this.toggleGhost(),
+        onExitReplay: () => this.exitReplay(),
+        onToggleReplayPause: () => this.toggleReplayPause(),
         onCameraDrag: (dx, dy) => this.cameraRig.addDragDelta(dx, dy),
         onUnlockAudio: () => this.audio.unlock(),
       },
@@ -366,6 +384,8 @@ export class StriderGameEngine {
       },
       pause: () => this.pauseGame(),
       resume: () => this.resumeGame(),
+      startReplay: () => this.startReplay(),
+      exitReplay: () => this.exitReplay(),
       setSeed: (seed: number) => this.setSeed(seed),
       getState: () => ({
         phase: this.phase,
@@ -556,6 +576,112 @@ export class StriderGameEngine {
 
   public toggleGhost(): void {
     this.ghost.toggle();
+    this.emitHud();
+  }
+
+  public startReplay(): void {
+    const frames = this.ghost.getReplayFrames();
+    if (frames.length < 2) return;
+
+    this.replaySourcePhase = this.phase === 'gameover' ? 'gameover' : 'victory';
+    this.replayFrames = frames;
+    this.replayTime = 0;
+    this.replayDuration = Math.max(0.1, frames[frames.length - 1].t);
+    this.replayCursor = 0;
+    this.replayPaused = false;
+    this.replaySpeed = 1;
+    this.replayCameraPreset = 'auto';
+    this.phase = 'replay';
+    this.lastTime = performance.now();
+
+    this.ghost.hide();
+    this.input.clearAll();
+    this.cameraRig.resetReplayShot();
+    this.replayCursor = GhostManager.sampleFrameAt(
+      this.replayFrames,
+      0,
+      this.replaySample,
+      0,
+    );
+    _renderPos.set(this.replaySample.x, this.replaySample.y, this.replaySample.z);
+    this.updateReplayVisuals(0.016, this.replaySample);
+    this.emitHud();
+  }
+
+  public exitReplay(): void {
+    if (this.phase !== 'replay') return;
+    this.phase = this.replaySourcePhase;
+    this.cameraRig.restoreGameplayFov();
+    this.input.clearAll();
+    this.ghost.hide();
+    this.playerRig.root.position.copy(this.currPlayerPos);
+    this.playerRig.root.rotation.y = this.currPlayerYaw;
+    this.emitHud();
+  }
+
+  public toggleReplayPause(): void {
+    if (this.phase !== 'replay') return;
+    if (this.replayPaused && this.replayTime >= this.replayDuration - 0.02) {
+      this.replayTime = 0;
+      this.replayCursor = 0;
+      this.cameraRig.resetReplayShot();
+    }
+    this.replayPaused = !this.replayPaused;
+    this.emitHud();
+  }
+
+  public restartReplay(): void {
+    if (this.phase !== 'replay') return;
+    this.replayTime = 0;
+    this.replayCursor = 0;
+    this.replayPaused = false;
+    this.cameraRig.resetReplayShot();
+    this.replayCursor = GhostManager.sampleFrameAt(
+      this.replayFrames,
+      0,
+      this.replaySample,
+      0,
+    );
+    _renderPos.set(this.replaySample.x, this.replaySample.y, this.replaySample.z);
+    this.updateReplayVisuals(0.016, this.replaySample);
+    this.emitHud();
+  }
+
+  public setReplaySpeed(speed: number): void {
+    if (this.phase !== 'replay') return;
+    this.replaySpeed = speed === 0.5 || speed === 2 ? speed : 1;
+    this.emitHud();
+  }
+
+  public seekReplay(time: number): void {
+    if (this.phase !== 'replay') return;
+    this.replayTime = THREE.MathUtils.clamp(time, 0, this.replayDuration);
+    this.replayCursor = 0;
+    this.cameraRig.resetReplayShot();
+    this.replayCursor = GhostManager.sampleFrameAt(
+      this.replayFrames,
+      this.replayTime,
+      this.replaySample,
+      0,
+    );
+    _renderPos.set(this.replaySample.x, this.replaySample.y, this.replaySample.z);
+    this.updateReplayVisuals(0.016, this.replaySample);
+    this.emitHud();
+  }
+
+  public cycleReplayCamera(): void {
+    if (this.phase !== 'replay') return;
+    const order: ReplayCameraPreset[] = ['auto', 'chase', 'trackside', 'helicopter', 'hood'];
+    const idx = order.indexOf(this.replayCameraPreset);
+    this.replayCameraPreset = order[(idx + 1) % order.length];
+    this.cameraRig.resetReplayShot();
+    this.emitHud();
+  }
+
+  public setReplayCameraPreset(preset: ReplayCameraPreset): void {
+    if (this.phase !== 'replay') return;
+    this.replayCameraPreset = preset;
+    this.cameraRig.resetReplayShot();
     this.emitHud();
   }
 
@@ -831,6 +957,7 @@ export class StriderGameEngine {
           if (this.currentLap < this.totalLaps) {
             this.advanceToNextLap();
           } else {
+            this.ghost.finalizeRunSample(this.elapsedTime, this.controller, this.playerRig);
             this.phase = 'victory';
             this.ghost.hide();
             if (this.bestTime === null || this.elapsedTime < this.bestTime) {
@@ -914,6 +1041,8 @@ export class StriderGameEngine {
           this.spawnBurst(pos, 0xef4444, 22, 9.5);
 
           if (this.health <= 0) {
+            this.ghost.finalizeRunSample(this.elapsedTime, this.controller, this.playerRig);
+            this.ghost.hide();
             this.phase = 'gameover';
           }
           this.emitHud();
@@ -1199,8 +1328,54 @@ export class StriderGameEngine {
     }
   }
 
+  private updateReplayVisuals(dt: number, sample: ReplayCarSample): void {
+    this.playerRig.root.position.set(sample.x, sample.y, sample.z);
+    this.playerRig.root.rotation.y = sample.yaw;
+
+    const floorY = groundHeightAt(sample.x, sample.z);
+    const distAboveGround = Math.max(0, sample.y - floorY);
+    const shadowScale = Math.max(0.35, 1 - distAboveGround * 0.09);
+    this.playerRig.contactShadow.scale.setScalar(shadowScale);
+    this.playerRig.contactShadow.position.y = -distAboveGround + 0.03;
+    (this.playerRig.contactShadow.material as THREE.MeshBasicMaterial).opacity =
+      0.48 * Math.max(0.18, 1 - distAboveGround * 0.14);
+
+    this.playerRig.bodyPivot.scale.set(1, 1, 1);
+    this.playerRig.bodyPivot.rotation.x = sample.pitch;
+    this.playerRig.bodyPivot.rotation.z = sample.roll;
+    this.playerRig.steerFL.rotation.y = sample.steer;
+    this.playerRig.steerFR.rotation.y = sample.steer;
+    this.playerRig.wheelFL.rotation.x = sample.wheelSpin;
+    this.playerRig.wheelFR.rotation.x = sample.wheelSpin;
+    this.playerRig.wheelRL.rotation.x = sample.wheelSpin;
+    this.playerRig.wheelRR.rotation.x = sample.wheelSpin;
+
+    const boosting = sample.speed > 21;
+    const drivingFast = sample.speed > 12;
+    const flameTarget = boosting
+      ? 1.55 + Math.sin(this.visualTime * 45) * 0.3
+      : drivingFast
+        ? 0.55 + Math.sin(this.visualTime * 30) * 0.12
+        : 0.18;
+    this.playerRig.thrusterFlameL.scale.set(1, flameTarget, 1);
+    this.playerRig.thrusterFlameR.scale.set(1, flameTarget, 1);
+    this.playerRig.headlightMat.emissive.setHex(0xf8fafc);
+    this.playerRig.taillightMat.emissiveIntensity = 1.6;
+
+    this.sunLight.position.set(sample.x + 24, sample.y + 38, sample.z + 20);
+    this.sunLight.target.position.set(sample.x, sample.y, sample.z);
+    void dt;
+  }
+
   private emitHud(): void {
-    const speed = Math.hypot(this.controller.velocity.x, this.controller.velocity.z);
+    const isReplay = this.phase === 'replay';
+    const speed = isReplay
+      ? this.replaySample.speed
+      : Math.hypot(this.controller.velocity.x, this.controller.velocity.z);
+    const mapX = isReplay ? this.replaySample.x : _renderPos.x;
+    const mapZ = isReplay ? this.replaySample.z : _renderPos.z;
+    const mapYaw = isReplay ? this.replaySample.yaw : this.currPlayerYaw;
+
     this.hudEmitter.publish({
       phase: this.phase,
       elapsedTime: this.elapsedTime,
@@ -1233,10 +1408,16 @@ export class StriderGameEngine {
           ? Math.max(1, Math.min(3, Math.ceil(this.countdownTimer)))
           : null,
       goBannerActive: this.phase === 'playing' && this.goBannerTimer > 0,
+      replayAvailable: this.ghost.hasReplayAvailable(),
+      replayTime: this.replayTime,
+      replayDuration: this.replayDuration,
+      replayPaused: this.replayPaused,
+      replaySpeed: this.replaySpeed,
+      replayCameraPreset: this.replayCameraPreset,
       minimap: {
-        playerX: _renderPos.x,
-        playerZ: _renderPos.z,
-        playerYaw: this.currPlayerYaw,
+        playerX: mapX,
+        playerZ: mapZ,
+        playerYaw: mapYaw,
         clearedCheckpoints: this.level.checkpoints.map((cp) => cp.cleared),
         movingRects: this.level.movingPlatforms.map((mp) => ({
           minX: mp.collider.minX,
@@ -1348,6 +1529,39 @@ export class StriderGameEngine {
       if (weatherChanged || this.hudEmitter.tickThrottle(renderDt)) {
         this.emitHud();
       }
+    } else if (this.phase === 'replay') {
+      this.ghost.hide();
+      let reachedEnd = false;
+      if (!this.replayPaused) {
+        this.replayTime += renderDt * this.replaySpeed;
+        if (this.replayTime >= this.replayDuration) {
+          this.replayTime = this.replayDuration;
+          this.replayPaused = true;
+          reachedEnd = true;
+        }
+      }
+
+      this.replayCursor = GhostManager.sampleFrameAt(
+        this.replayFrames,
+        this.replayTime,
+        this.replaySample,
+        this.replayCursor,
+      );
+      _renderPos.set(this.replaySample.x, this.replaySample.y, this.replaySample.z);
+
+      this.weather.update(renderDt, _renderPos, false);
+      this.audio.updateWeatherAudio(this.weather.getRainWeight(), !this.replayPaused);
+      this.updateMovingWorld(
+        this.replayPaused ? 0 : renderDt * this.replaySpeed,
+        this.replayTime,
+        false,
+      );
+      this.updateParticles(renderDt);
+      this.updateReplayVisuals(renderDt, this.replaySample);
+
+      if (reachedEnd || this.hudEmitter.tickThrottle(renderDt)) {
+        this.emitHud();
+      }
     } else if (this.phase === 'title') {
       this.ghost.hide();
       this.audio.updateWeatherAudio(0, false);
@@ -1362,17 +1576,31 @@ export class StriderGameEngine {
 
     const qHeld = this.input.isKeyHeld('KeyQ');
     const eHeld = this.input.isKeyHeld('KeyE');
-    this.cameraRig.update(
-      renderDt,
-      this.phase,
-      _renderPos,
-      this.controller.velocity,
-      this.controller.dashTimer > 0,
-      this.input.isDraggingCamera(),
-      qHeld,
-      eHeld,
-      this.stepVisualOffsetY,
-    );
+    if (this.phase === 'replay') {
+      this.cameraRig.updateReplay(
+        renderDt,
+        this.replayTime,
+        this.replayDuration,
+        this.replaySample,
+        this.replayFrames,
+        this.replayCameraPreset,
+        this.input.isDraggingCamera(),
+        qHeld,
+        eHeld,
+      );
+    } else {
+      this.cameraRig.update(
+        renderDt,
+        this.phase,
+        _renderPos,
+        this.controller.velocity,
+        this.controller.dashTimer > 0,
+        this.input.isDraggingCamera(),
+        qHeld,
+        eHeld,
+        this.stepVisualOffsetY,
+      );
+    }
 
     this.renderer.render(this.scene, this.camera);
     this.scheduleNextFrame();

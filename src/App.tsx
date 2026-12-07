@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  ArrowLeft,
   Camera,
   CloudFog,
   CloudRain,
+  Eye,
+  EyeOff,
+  Film,
   Ghost,
   Pause,
   Play,
@@ -25,6 +29,7 @@ import {
   loadSettings,
   saveSettings,
 } from './game/settings';
+import { ReplayCameraPreset } from './game/types';
 
 function formatTime(seconds: number): string {
   const totalCs = Math.max(0, Math.round(seconds * 100));
@@ -47,8 +52,25 @@ export default function App() {
   const [initError, setInitError] = useState<string | null>(null);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [replayHudHidden, setReplayHudHidden] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [lastSubmittedLap, setLastSubmittedLap] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (hud.phase !== 'replay') {
+      setReplayHudHidden(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (e.code === 'KeyH') {
+        setReplayHudHidden((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hud.phase]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -607,6 +629,17 @@ export default function App() {
                 {hud.phase === 'paused' ? 'RESTART CIRCUIT' : 'PLAY AGAIN'}
               </button>
 
+              {(hud.phase === 'victory' || hud.phase === 'gameover') && hud.replayAvailable && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.startReplay()}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-sky-400/75 bg-sky-500/15 py-3 text-sm font-extrabold tracking-wide text-sky-200 transition-colors hover:border-sky-300 hover:bg-sky-500/25 hover:text-white"
+                >
+                  <Film className="h-4 w-4 text-sky-300" />
+                  WATCH CINEMATIC REPLAY
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setLeaderboardOpen(true)}
@@ -626,6 +659,182 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* CINEMATIC REPLAY OVERLAY */}
+      {!initError && hud.phase === 'replay' && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4 sm:p-5">
+          {/* Top Perimeter Broadcast Header */}
+          <div className="flex items-start justify-between gap-4">
+            {!replayHudHidden ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-3.5 py-2">
+                <Film className="h-4 w-4 text-sky-300" />
+                <span className="text-xs font-extrabold tracking-widest text-white uppercase">
+                  CINEMATIC REPLAY
+                </span>
+                <span className="h-3.5 w-px bg-slate-700" />
+                <span className="text-[11px] font-bold tracking-wider text-amber-300 uppercase">
+                  {hud.replayCameraPreset === 'auto'
+                    ? 'AUTO DIRECTOR'
+                    : hud.replayCameraPreset === 'trackside'
+                      ? 'TRACKSIDE CAM'
+                      : hud.replayCameraPreset === 'helicopter'
+                        ? 'HELICOPTER CAM'
+                        : hud.replayCameraPreset === 'hood'
+                          ? 'HOOD CAM'
+                          : 'CHASE CAM'}
+                </span>
+                <span className="h-3.5 w-px bg-slate-700" />
+                <span className="text-[11px] font-bold text-sky-300 tabular-nums">
+                  {hud.speed} KM/H
+                </span>
+              </div>
+            ) : (
+              <div />
+            )}
+
+            <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setReplayHudHidden((prev) => !prev)}
+                aria-label={replayHudHidden ? 'Show replay controls' : 'Hide replay controls'}
+                title="Toggle Cinema HUD (H)"
+                className="flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/88 px-3 py-2 text-xs font-bold tracking-wide text-slate-200 transition-colors hover:border-sky-400 hover:text-sky-300"
+              >
+                {replayHudHidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                <span className="hidden sm:inline">{replayHudHidden ? 'SHOW HUD' : 'CINEMA VIEW'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => engineRef.current?.toggleMute()}
+                aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950/88 text-slate-200 transition-colors hover:border-sky-400 hover:text-sky-300"
+              >
+                {hud.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => engineRef.current?.exitReplay()}
+                className="flex items-center gap-1.5 rounded-xl border border-amber-400/70 bg-slate-950/92 px-3.5 py-2 text-xs font-extrabold tracking-wide text-amber-300 transition-colors hover:border-amber-300 hover:bg-amber-500/15 hover:text-amber-200"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                BACK TO RESULTS
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible Bottom Transport Dock */}
+          {!replayHudHidden && (
+            <div className="flex items-end justify-between gap-4">
+              <div className="hidden w-[112px] shrink-0 md:block" />
+
+              <div className="pointer-events-auto mx-auto flex w-full max-w-[780px] flex-col gap-2.5 rounded-2xl border border-slate-700/85 bg-slate-950/92 px-4 py-3 shadow-2xl">
+                {/* Timeline Scrubber */}
+                <div className="flex items-center gap-3 tabular-nums">
+                  <span className="w-16 text-xs font-bold text-sky-300">
+                    {formatTime(hud.replayTime)}
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0.1, hud.replayDuration)}
+                    step={0.05}
+                    value={Math.min(hud.replayTime, Math.max(0.1, hud.replayDuration))}
+                    onChange={(e) => engineRef.current?.seekReplay(parseFloat(e.target.value))}
+                    aria-label="Replay timeline scrubber"
+                    className="h-1.5 flex-1 cursor-pointer accent-amber-400"
+                  />
+                  <span className="w-16 text-right text-xs font-bold text-slate-400">
+                    {formatTime(hud.replayDuration)}
+                  </span>
+                </div>
+
+                {/* Transport Buttons & Camera Angles */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.toggleReplayPause()}
+                      aria-label={hud.replayPaused ? 'Play replay' : 'Pause replay'}
+                      className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-extrabold tracking-wide text-slate-950 hover:bg-amber-400"
+                    >
+                      {hud.replayPaused ? (
+                        <>
+                          <Play className="h-3.5 w-3.5 fill-slate-950" />
+                          PLAY
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-3.5 w-3.5 fill-slate-950" />
+                          PAUSE
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.restartReplay()}
+                      aria-label="Restart replay from beginning"
+                      className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400 hover:text-sky-300"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      REWIND
+                    </button>
+
+                    <div className="ml-1 flex items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5">
+                      {[0.5, 1, 2].map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => engineRef.current?.setReplaySpeed(spd)}
+                          className={`rounded-md px-2 py-1 text-[11px] font-extrabold tabular-nums transition-colors ${
+                            hud.replaySpeed === spd
+                              ? 'bg-sky-500 text-slate-950'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'chase', label: 'Chase' },
+                        { id: 'trackside', label: 'Trackside' },
+                        { id: 'helicopter', label: 'Chopper' },
+                        { id: 'hood', label: 'Hood' },
+                      ] as { id: ReplayCameraPreset; label: string }[]
+                    ).map((cam) => (
+                      <button
+                        key={cam.id}
+                        type="button"
+                        onClick={() => engineRef.current?.setReplayCameraPreset(cam.id)}
+                        className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold tracking-wide uppercase transition-colors ${
+                          hud.replayCameraPreset === cam.id
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                            : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-600 hover:text-white'
+                        }`}
+                      >
+                        {cam.id === 'auto' && <Camera className="h-3 w-3" />}
+                        {cam.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="hidden md:block">
+                <Speedometer speed={hud.speed} reduceMotion={settings.reduceMotion} />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -38,3 +38,61 @@ test('loads app, starts run, pauses, and opens leaderboard', async ({ page }) =>
 
   expect(pageErrors).toEqual([]);
 });
+
+test('runs cinematic replay mode with camera presets and transport controls', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message);
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /start run/i })).toBeVisible({ timeout: 15_000 });
+
+  // Start immediately via dev hook and drive briefly so full-run ghost frames are recorded
+  await page.evaluate(() => {
+    const api = (window as unknown as {
+      __game?: { start: (opts?: { skipCountdown?: boolean }) => void };
+    }).__game;
+    api?.start({ skipCountdown: true });
+  });
+
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => {
+    const api = (window as unknown as { __game?: { getState: () => { elapsedTime: number } } }).__game;
+    return api ? api.getState().elapsedTime >= 0.06 : false;
+  }, null, { timeout: 20_000 });
+  await page.keyboard.up('KeyW');
+
+  await page.evaluate(() => {
+    const api = (window as unknown as {
+      __game?: { startReplay: () => void };
+    }).__game;
+    api?.startReplay();
+  });
+
+  await expect(page.getByText('CINEMATIC REPLAY')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText('AUTO DIRECTOR')).toBeVisible();
+
+  await page.getByRole('button', { name: /^trackside$/i }).click();
+  await expect(page.getByText('TRACKSIDE CAM')).toBeVisible();
+
+  await page.getByRole('button', { name: /^chopper$/i }).click();
+  await expect(page.getByText('HELICOPTER CAM')).toBeVisible();
+
+  await page.getByRole('button', { name: /^hood$/i }).click();
+  await expect(page.getByText('HOOD CAM')).toBeVisible();
+
+  await page.getByRole('button', { name: /^2x$/i }).click();
+  await page.getByRole('button', { name: /restart replay from beginning/i }).click();
+
+  // Exit replay back to post-race results modal and verify Replay CTA button
+  await page.getByRole('button', { name: /back to results/i }).click();
+  await expect(page.getByText('SUMMIT REACHED')).toBeVisible({ timeout: 5_000 });
+  const watchReplayBtn = page.getByRole('button', { name: /watch cinematic replay/i });
+  await expect(watchReplayBtn).toBeVisible();
+
+  await watchReplayBtn.click();
+  await expect(page.getByText('CINEMATIC REPLAY')).toBeVisible({ timeout: 5_000 });
+
+  expect(pageErrors).toEqual([]);
+});

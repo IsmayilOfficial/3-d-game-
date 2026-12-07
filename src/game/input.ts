@@ -9,6 +9,8 @@ export interface InputActions {
   onRespawn: () => void;
   onToggleCameraMode: () => void;
   onToggleGhost: () => void;
+  onExitReplay: () => void;
+  onToggleReplayPause: () => void;
   onCameraDrag: (dx: number, dy: number) => void;
   onUnlockAudio: () => void;
 }
@@ -144,6 +146,18 @@ export class InputManager {
     if (wasHeld) return;
 
     const phase = this.getPhase();
+    if (phase === 'replay') {
+      if (e.code === 'Escape') {
+        this.actions.onExitReplay();
+      } else if (e.code === 'Space' || e.code === 'KeyP') {
+        e.preventDefault();
+        this.actions.onToggleReplayPause();
+      } else if (this.matchesAction(e.code, 'cameraMode')) {
+        this.actions.onToggleCameraMode();
+      }
+      return;
+    }
+
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (phase === 'playing' || phase === 'paused') {
         this.actions.onTogglePause();
@@ -186,7 +200,8 @@ export class InputManager {
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
-    if (this.getPhase() !== 'playing') return;
+    const phase = this.getPhase();
+    if (phase !== 'playing' && phase !== 'replay') return;
     this.actions.onUnlockAudio();
     this.draggingCamera = true;
     this.lastPointerX = e.clientX;
@@ -194,7 +209,8 @@ export class InputManager {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    if (!this.draggingCamera || this.getPhase() !== 'playing') return;
+    const phase = this.getPhase();
+    if (!this.draggingCamera || (phase !== 'playing' && phase !== 'replay')) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
@@ -266,11 +282,14 @@ export class InputManager {
       const phase = this.getPhase();
       if (phase === 'playing' || phase === 'paused') {
         this.actions.onTogglePause();
+      } else if (phase === 'replay') {
+        this.actions.onToggleReplayPause();
       }
     }
     this.prevPadPause = pausePressed;
 
-    if (this.getPhase() === 'playing' && activePad.axes.length >= 4) {
+    const activePhase = this.getPhase();
+    if ((activePhase === 'playing' || activePhase === 'replay') && activePad.axes.length >= 4) {
       const rx = applyDeadzone(activePad.axes[2] ?? 0);
       const ry = applyDeadzone(activePad.axes[3] ?? 0);
       this.padLook.yawDelta = -rx * 2.4 * dt;
