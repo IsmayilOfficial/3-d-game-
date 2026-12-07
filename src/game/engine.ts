@@ -80,8 +80,10 @@ export class StriderGameEngine {
   private currentSector = 'SECTOR 1 · START PLAZA';
   private cameraMode: 'chase' | 'dynamic' = 'dynamic';
 
-  // Ghost Replay state (best lap recording & playback)
+  // Ghost Replay & Leaderboard Lap Tracking
   private lapElapsedTime = 0;
+  private bestRunLapTime: number | null = null;
+  private lastCompletedLapTime: number | null = null;
   private currentLapFrames: GhostFrame[] = [];
   private ghostRecordTimer = 0;
   private bestLapGhost: BestLapGhostData | null = null;
@@ -317,6 +319,14 @@ export class StriderGameEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
+      return;
+    }
+
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
       e.preventDefault();
     }
@@ -478,6 +488,8 @@ export class StriderGameEngine {
     this.cameraPitch = 0.34;
     this.shakeTrauma = 0;
     this.boostFovTimer = 0;
+    this.bestRunLapTime = null;
+    this.lastCompletedLapTime = null;
 
     this.controller.reset(new THREE.Vector3(0, 0.25, 12), Math.PI);
     this.playerRig.root.position.copy(this.controller.position);
@@ -1057,6 +1069,10 @@ export class StriderGameEngine {
 
   private finalizeLapGhost(): void {
     this.recordGhostSample(true);
+    this.lastCompletedLapTime = this.lapElapsedTime;
+    if (this.bestRunLapTime === null || this.lapElapsedTime < this.bestRunLapTime) {
+      this.bestRunLapTime = this.lapElapsedTime;
+    }
     if (
       this.currentLapFrames.length >= 2 &&
       (this.bestLapGhost === null || this.lapElapsedTime < this.bestLapGhost.lapTime)
@@ -1329,6 +1345,8 @@ export class StriderGameEngine {
       elapsedTime: this.elapsedTime,
       bestTime: this.bestTime,
       bestLapTime: this.bestLapGhost ? this.bestLapGhost.lapTime : null,
+      bestRunLapTime: this.bestRunLapTime,
+      lastCompletedLapTime: this.lastCompletedLapTime,
       currentLapTime: this.lapElapsedTime,
       speed: Math.round(speed * 3.6), // km/h feel
       currentLap: this.currentLap,

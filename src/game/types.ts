@@ -4,6 +4,24 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'victory' | 'gameover';
 
 export type WeatherType = 'clear' | 'rain' | 'fog';
 
+export interface LeaderboardEntry {
+  id: string;
+  playerName: string;
+  lapTime: number;
+  weather: WeatherType;
+  bestCombo: number;
+  score: number;
+  recordedAt: string;
+}
+
+export interface SubmitLapPayload {
+  playerName: string;
+  lapTime: number;
+  weather: WeatherType;
+  bestCombo: number;
+  score: number;
+}
+
 export interface MinimapTrackRect {
   minX: number;
   maxX: number;
@@ -50,6 +68,8 @@ export interface HudSnapshot {
   elapsedTime: number;
   bestTime: number | null;
   bestLapTime: number | null;
+  bestRunLapTime: number | null;
+  lastCompletedLapTime: number | null;
   currentLapTime: number;
   speed: number;
   currentLap: number;

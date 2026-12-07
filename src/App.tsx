@@ -8,9 +8,11 @@ import {
   Play,
   RotateCcw,
   Sun,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { LeaderboardModal } from './components/LeaderboardModal';
 import { Minimap } from './components/Minimap';
 import { Speedometer } from './components/Speedometer';
 import { StriderGameEngine } from './game/engine';
@@ -21,6 +23,8 @@ const INITIAL_HUD: HudSnapshot = {
   elapsedTime: 0,
   bestTime: null,
   bestLapTime: null,
+  bestRunLapTime: null,
+  lastCompletedLapTime: null,
   currentLapTime: 0,
   speed: 0,
   currentLap: 1,
@@ -55,9 +59,10 @@ const INITIAL_HUD: HudSnapshot = {
 };
 
 function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  const hundredths = Math.floor((seconds % 1) * 100);
+  const totalCs = Math.max(0, Math.round(seconds * 100));
+  const mins = Math.floor(totalCs / 6000);
+  const secs = Math.floor((totalCs % 6000) / 100);
+  const hundredths = totalCs % 100;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(
     hundredths,
   ).padStart(2, '0')}`;
@@ -68,6 +73,8 @@ export default function App() {
   const engineRef = useRef<StriderGameEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [initError, setInitError] = useState<string | null>(null);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [lastSubmittedLap, setLastSubmittedLap] = useState<number | null>(null);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -192,6 +199,14 @@ export default function App() {
               >
                 <Play className="h-5 w-5 fill-slate-950" />
                 START RUN
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeaderboardOpen(true)}
+                className="flex items-center gap-2 rounded-xl border border-slate-700/85 bg-slate-950/90 px-5 py-3.5 text-sm font-extrabold tracking-wide text-slate-100 shadow-lg transition-colors hover:border-sky-400 hover:text-sky-300"
+              >
+                <Trophy className="h-4 w-4 text-amber-400" />
+                GLOBAL TOP 10
               </button>
             </div>
 
@@ -527,10 +542,36 @@ export default function App() {
                   <RotateCcw className="h-4 w-4" />
                   {hud.phase === 'paused' ? 'RESTART CIRCUIT' : 'PLAY AGAIN'}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLeaderboardOpen(true)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 py-3 text-sm font-extrabold tracking-wide text-sky-300 hover:border-sky-400 hover:text-sky-200"
+                >
+                  <Trophy className="h-4 w-4 text-amber-400" />
+                  GLOBAL TOP 10 LEADERBOARD
+                </button>
               </div>
             </div>
           </div>
         )}
+
+      <LeaderboardModal
+        isOpen={leaderboardOpen}
+        onClose={() => setLeaderboardOpen(false)}
+        submittableLapTime={(() => {
+          const candidate = hud.bestRunLapTime ?? hud.bestLapTime;
+          if (candidate === null) return null;
+          if (lastSubmittedLap !== null && Math.abs(lastSubmittedLap - candidate) < 0.005) {
+            return null;
+          }
+          return candidate;
+        })()}
+        weather={hud.weather}
+        bestCombo={hud.bestCombo}
+        score={hud.score}
+        onSubmitted={(lapTime) => setLastSubmittedLap(lapTime)}
+      />
     </div>
   );
 }
