@@ -32,6 +32,7 @@ const ACTION_ROWS: Array<{ action: BindableAction; label: string }> = [
   { action: 'right', label: 'Steer Right' },
   { action: 'sprint', label: 'Sprint' },
   { action: 'dash', label: 'Nitro Dash' },
+  { action: 'drift', label: 'Handbrake Drift' },
   { action: 'jump', label: 'Jump / Double Jump' },
   { action: 'respawn', label: 'Respawn at Gate' },
   { action: 'cameraMode', label: 'Toggle Camera' },
@@ -305,7 +306,7 @@ export function SettingsModal({ isOpen, onClose, settings, onChange }: SettingsM
               </div>
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-300">
                 <Gamepad2 className="h-3.5 w-3.5" />
-                <span>Gamepad: Left Stick Drive · Right Stick Look · A Jump · X Dash · RT Sprint · Start Pause</span>
+                <span>Gamepad: Left Stick Drive · Right Stick Look · A Jump · B Drift · X Dash · RT Sprint · Start Pause</span>
               </div>
             </div>
 

@@ -214,6 +214,97 @@ export class GameAudio {
     });
   }
 
+  public playTireScreechPulse(intensity: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const level = Math.max(0.1, Math.min(1, intensity));
+    const bufferSize = Math.floor(ctx.sampleRate * 0.075);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1450 + level * 520, now);
+    filter.Q.value = 4.2;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.055 * level, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain || this.masterGain);
+    noise.start(now);
+  }
+
+  public playDriftTierUp(tier: 1 | 2 | 3): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const freqs = tier === 3 ? [659.25, 987.77, 1318.5] : tier === 2 ? [523.25, 783.99] : [440, 587.33];
+    freqs.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = tier === 3 ? 'sawtooth' : 'triangle';
+      const t = now + idx * 0.04;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(tier === 3 ? 0.14 : 0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(gain);
+      gain.connect(this.sfxGain || this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.19);
+    });
+  }
+
+  public playMiniTurbo(tier: 1 | 2 | 3): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const dur = 0.22 + tier * 0.08;
+    const bufferSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(520 + tier * 240, now);
+    filter.frequency.exponentialRampToValueAtTime(220, now + dur);
+    filter.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.24 + tier * 0.05, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain || this.masterGain);
+    noise.start(now);
+
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180 + tier * 95, now);
+    osc.frequency.exponentialRampToValueAtTime(420 + tier * 180, now + 0.14);
+    oGain.gain.setValueAtTime(0.11 + tier * 0.03, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(oGain);
+    oGain.connect(this.sfxGain || this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
+  }
+
   public playWallBump(speed: number): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;

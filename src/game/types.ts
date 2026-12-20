@@ -127,6 +127,11 @@ export interface HudSnapshot {
   orbsCollected: number;
   health: number;
   dashCooldownRatio: number; // 0 = ready, 1 = cooling down
+  isDrifting: boolean;
+  driftChargeRatio: number; // 0..1 progress to max tier
+  driftTier: 0 | 1 | 2 | 3;
+  miniTurboActive: boolean;
+  nitroSpeedLinesIntensity: number; // 0..1 edge speed-lines intensity
   score: number;
   combo: number;
   comboMultiplier: number;

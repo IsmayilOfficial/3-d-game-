@@ -224,7 +224,7 @@ describe('POST /api/leaderboard security & ghost validation', () => {
     expect(sixth.status).toBe(429);
   });
 
-  it('validates obsidian_ridge ghost frames and accepts sunset weather', async () => {
+  it('validates obsidian_ridge ghost frames, accepts sunset weather, and separates leaderboards per track', async () => {
     const res = await fetch(`${baseUrl}/api/leaderboard`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -239,8 +239,27 @@ describe('POST /api/leaderboard security & ghost validation', () => {
       }),
     });
     expect(res.status).toBe(201);
-    const data = (await res.json()) as { entry: { weather: string; trackId?: string } };
+    const data = (await res.json()) as {
+      trackId?: string;
+      entry: { weather: string; trackId?: string };
+      entries: Array<{ playerName: string }>;
+    };
+    expect(data.trackId).toBe('obsidian_ridge');
     expect(data.entry.weather).toBe('sunset');
     expect(data.entry.trackId).toBe('obsidian_ridge');
+    expect(data.entries.some((e) => e.playerName === 'RIDGE RUNNER')).toBe(true);
+    expect(data.entries.some((e) => e.playerName === 'K. TAKAHASHI')).toBe(false);
+
+    // Canyon leaderboard must stay cleanly isolated from Obsidian Ridge entries
+    const canyonRes = await fetch(`${baseUrl}/api/leaderboard?trackId=canyon`);
+    const canyonData = (await canyonRes.json()) as { entries: Array<{ playerName: string }> };
+    expect(canyonData.entries.some((e) => e.playerName === 'K. TAKAHASHI')).toBe(true);
+    expect(canyonData.entries.some((e) => e.playerName === 'RIDGE RUNNER')).toBe(false);
+    expect(canyonData.entries.some((e) => e.playerName === 'V. MOROZOV')).toBe(false);
+
+    const obsRes = await fetch(`${baseUrl}/api/leaderboard?trackId=obsidian_ridge`);
+    const obsData = (await obsRes.json()) as { entries: Array<{ playerName: string }> };
+    expect(obsData.entries.some((e) => e.playerName === 'V. MOROZOV')).toBe(true);
+    expect(obsData.entries.some((e) => e.playerName === 'RIDGE RUNNER')).toBe(true);
   });
 });

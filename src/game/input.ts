@@ -63,6 +63,7 @@ export class InputManager {
     jumpHeld: false,
     dashPressed: false,
     sprintHeld: false,
+    driftHeld: false,
   };
   private readonly padLook: GamepadLookDelta = { yawDelta: 0, pitchDelta: 0 };
 
@@ -328,6 +329,7 @@ export class InputManager {
 
     let jumpHeld = this.isActionHeld('jump');
     let sprintHeld = this.isActionHeld('sprint');
+    let driftHeld = this.isActionHeld('drift');
     let jumpPressed = this.jumpJustPressed;
     let dashPressed = this.dashJustPressed;
 
@@ -347,6 +349,7 @@ export class InputManager {
         moveZ += -ly; // Stick up (-1) drives forward (+1)
 
         const padA = Boolean(activePad.buttons[0]?.pressed); // A = jump
+        const padB = Boolean(activePad.buttons[1]?.pressed); // B = drift
         const padX = Boolean(activePad.buttons[2]?.pressed); // X = dash
         const padRT =
           Boolean(activePad.buttons[7]?.pressed) || (activePad.buttons[7]?.value ?? 0) > 0.35; // RT = sprint
@@ -357,6 +360,7 @@ export class InputManager {
         this.prevPadDash = padX;
 
         if (padA) jumpHeld = true;
+        if (padB) driftHeld = true;
         if (padRT) sprintHeld = true;
       }
     }
@@ -370,6 +374,7 @@ export class InputManager {
     this.charInput.jumpHeld = jumpHeld;
     this.charInput.dashPressed = dashPressed;
     this.charInput.sprintHeld = sprintHeld;
+    this.charInput.driftHeld = driftHeld;
     return this.charInput;
   }
 

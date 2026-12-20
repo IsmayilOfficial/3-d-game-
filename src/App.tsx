@@ -51,6 +51,17 @@ const WEATHER_MODE_OPTIONS: ReadonlyArray<{ id: WeatherMode; label: string }> = 
   { id: 'sunset', label: 'Sunset' },
 ];
 
+const SPEED_LINE_RAYS = Array.from({ length: 28 }, (_, i) => {
+  const angle = (i / 28) * Math.PI * 2 + (i % 2 === 0 ? 0.04 : -0.03);
+  const inner = 36 + (i % 3) * 5;
+  const outer = 72;
+  const x1 = 50 + Math.cos(angle) * inner;
+  const y1 = 50 + Math.sin(angle) * inner;
+  const x2 = 50 + Math.cos(angle) * outer;
+  const y2 = 50 + Math.sin(angle) * outer;
+  return { id: i, x1, y1, x2, y2, width: i % 3 === 0 ? 0.48 : 0.28 };
+});
+
 function formatTime(seconds: number): string {
   const totalCs = Math.max(0, Math.round(seconds * 100));
   const mins = Math.floor(totalCs / 6000);
@@ -186,6 +197,7 @@ export default function App() {
 
   const sprintKeyLabel = formatKeyCodeLabel(settings.keybindings.sprint);
   const dashKeyLabel = formatKeyCodeLabel(settings.keybindings.dash);
+  const driftKeyLabel = formatKeyCodeLabel(settings.keybindings.drift);
   const jumpKeyLabel = formatKeyCodeLabel(settings.keybindings.jump);
   const respawnKeyLabel = formatKeyCodeLabel(settings.keybindings.respawn);
   const ghostKeyLabel = formatKeyCodeLabel(settings.keybindings.ghost);
@@ -455,7 +467,7 @@ export default function App() {
 
           <div className="flex justify-center">
             <div className="rounded-lg border border-slate-800/80 bg-slate-950/88 px-4 py-2 text-center text-xs font-medium tracking-wide text-slate-200">
-              WASD / Arrows Drive &nbsp;·&nbsp; {sprintKeyLabel} Sprint &nbsp;·&nbsp; {dashKeyLabel} Nitro Dash &nbsp;·&nbsp; {jumpKeyLabel} Jump (Double Jump) &nbsp;·&nbsp; Drag / Q-E Camera &nbsp;·&nbsp; Esc Pause
+              WASD / Arrows Drive &nbsp;·&nbsp; {sprintKeyLabel} Sprint &nbsp;·&nbsp; {driftKeyLabel} Drift &nbsp;·&nbsp; {dashKeyLabel} Nitro Dash &nbsp;·&nbsp; {jumpKeyLabel} Jump (Double Jump) &nbsp;·&nbsp; Drag / Q-E Camera &nbsp;·&nbsp; Esc Pause
             </div>
           </div>
         </div>
@@ -785,25 +797,99 @@ export default function App() {
             </div>
           )}
 
-          {/* Bottom Perimeter: Nitro Bar, Controls Hint & Canvas Speedometer */}
+          {/* Radial Nitro Speed Lines Overlay (outer edge only; disabled with Reduce Motion) */}
+          {!settings.reduceMotion && hud.nitroSpeedLinesIntensity > 0.05 && (
+            <svg
+              data-testid="speed-lines-overlay"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 h-full w-full"
+              style={{ opacity: Math.min(0.82, hud.nitroSpeedLinesIntensity * 0.78) }}
+            >
+              {SPEED_LINE_RAYS.map((ray) => (
+                <line
+                  key={ray.id}
+                  x1={ray.x1}
+                  y1={ray.y1}
+                  x2={ray.x2}
+                  y2={ray.y2}
+                  stroke={ray.id % 4 === 0 ? '#38bdf8' : '#f8fafc'}
+                  strokeWidth={ray.width}
+                  strokeLinecap="round"
+                />
+              ))}
+            </svg>
+          )}
+
+          {/* Bottom Perimeter: Drift Gauge, Nitro Bar, Controls Hint & Canvas Speedometer */}
           <div className="flex items-end justify-between gap-4">
             <div className="hidden w-[128px] shrink-0 md:block" />
-            <div className="flex items-center gap-3 rounded-xl border border-slate-700/80 bg-slate-950/88 px-4 py-2">
-              <span className="text-[11px] font-bold tracking-wider text-sky-300 uppercase">
-                Nitro ({dashKeyLabel})
-              </span>
-              <div className="h-2 w-28 overflow-hidden rounded-full bg-slate-800">
+            <div className="flex flex-col items-center gap-2">
+              {(hud.isDrifting || hud.miniTurboActive) && (
                 <div
-                  className="h-full transition-all duration-75"
-                  style={{
-                    width: `${Math.round((1 - hud.dashCooldownRatio) * 100)}%`,
-                    backgroundColor: hud.dashCooldownRatio <= 0.01 ? '#38bdf8' : '#f59e0b',
-                  }}
-                />
+                  data-testid="drift-gauge"
+                  className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-1.5 shadow-lg tabular-nums ${
+                    hud.miniTurboActive
+                      ? 'border-rose-400/80 bg-slate-950/92 text-rose-300'
+                      : hud.driftTier === 3
+                        ? 'border-rose-400/85 bg-slate-950/92 text-rose-300'
+                        : hud.driftTier === 2
+                          ? 'border-amber-400/85 bg-slate-950/92 text-amber-300'
+                          : hud.driftTier === 1
+                            ? 'border-sky-400/85 bg-slate-950/92 text-sky-300'
+                            : 'border-slate-700/80 bg-slate-950/90 text-slate-300'
+                  }`}
+                >
+                  <span className="text-[11px] font-black tracking-widest uppercase">
+                    {hud.miniTurboActive
+                      ? 'MINI-TURBO!'
+                      : hud.driftTier === 3
+                        ? 'APEX DRIFT T3'
+                        : hud.driftTier === 2
+                          ? 'SUPER DRIFT T2'
+                          : hud.driftTier === 1
+                            ? 'DRIFT T1'
+                            : 'DRIFT CHARGING'}
+                  </span>
+                  {!hud.miniTurboActive && (
+                    <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full transition-all duration-75"
+                        style={{
+                          width: `${Math.round(hud.driftChargeRatio * 100)}%`,
+                          backgroundColor:
+                            hud.driftTier === 3
+                              ? '#f43f5e'
+                              : hud.driftTier === 2
+                                ? '#fbbf24'
+                                : hud.driftTier === 1
+                                  ? '#38bdf8'
+                                  : '#cbd5e1',
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center gap-3 rounded-xl border border-slate-700/80 bg-slate-950/88 px-4 py-2">
+                <span className="text-[11px] font-bold tracking-wider text-sky-300 uppercase">
+                  Nitro ({dashKeyLabel})
+                </span>
+                <div className="h-2 w-28 overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full transition-all duration-75"
+                    style={{
+                      width: `${Math.round((1 - hud.dashCooldownRatio) * 100)}%`,
+                      backgroundColor: hud.dashCooldownRatio <= 0.01 ? '#38bdf8' : '#f59e0b',
+                    }}
+                  />
+                </div>
+                <span className="hidden text-[11px] font-semibold text-slate-400 sm:inline">
+                  {sprintKeyLabel} Sprint &nbsp;·&nbsp; {driftKeyLabel} Drift &nbsp;·&nbsp; {respawnKeyLabel} Respawn &nbsp;·&nbsp; {ghostKeyLabel} Ghost &nbsp;·&nbsp; {camKeyLabel} Cam ({hud.cameraMode === 'chase' ? 'Manual' : 'Auto'}) &nbsp;·&nbsp; Esc Pause
+                </span>
               </div>
-              <span className="hidden text-[11px] font-semibold text-slate-400 sm:inline">
-                {sprintKeyLabel} Sprint &nbsp;·&nbsp; {respawnKeyLabel} Respawn &nbsp;·&nbsp; {ghostKeyLabel} Ghost &nbsp;·&nbsp; {camKeyLabel} Cam ({hud.cameraMode === 'chase' ? 'Manual' : 'Auto'}) &nbsp;·&nbsp; Esc Pause
-              </span>
             </div>
             <Speedometer speed={hud.speed} reduceMotion={settings.reduceMotion} />
           </div>

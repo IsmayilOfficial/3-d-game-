@@ -173,6 +173,16 @@ export class ScoringManager {
     return this.awardCombo(100, 'BOOST SURGE', 0x38bdf8, false);
   }
 
+  public awardDriftBoost(tier: 1 | 2 | 3): ScoreAwardResult {
+    if (tier === 3) {
+      return this.awardCombo(550, 'APEX DRIFT!', 0xf43f5e, true);
+    }
+    if (tier === 2) {
+      return this.awardCombo(350, 'SUPER DRIFT', 0xfbbf24, true);
+    }
+    return this.awardCombo(200, 'DRIFT BOOST', 0x38bdf8, false);
+  }
+
   public awardCombo(
     basePoints: number,
     label: string,

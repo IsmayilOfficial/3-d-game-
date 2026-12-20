@@ -22,6 +22,18 @@ export const PHYSICS_CONSTANTS = {
   JUMP_BUFFER_TIME: 0.14,
   DOUBLE_JUMP_MIN_CLEARANCE: 0.6,
   GRID_CELL_SIZE: 8,
+  DRIFT_MIN_SPEED: 7.5,
+  DRIFT_CANCEL_SPEED: 4.5,
+  DRIFT_LATERAL_GRIP: 3.1,
+  DRIFT_TIER1_TIME: 0.55,
+  DRIFT_TIER2_TIME: 1.3,
+  DRIFT_TIER3_TIME: 2.2,
+  MINI_TURBO_SPEED_1: 23.5,
+  MINI_TURBO_SPEED_2: 26.5,
+  MINI_TURBO_SPEED_3: 29.5,
+  MINI_TURBO_DUR_1: 0.45,
+  MINI_TURBO_DUR_2: 0.7,
+  MINI_TURBO_DUR_3: 0.95,
 } as const;
 
 export interface CharacterInput {
@@ -31,6 +43,7 @@ export interface CharacterInput {
   jumpHeld: boolean;
   dashPressed: boolean; // Edge-triggered
   sprintHeld: boolean;
+  driftHeld?: boolean;
 }
 
 export interface PhysicsStepEvents {
@@ -41,6 +54,8 @@ export interface PhysicsStepEvents {
   dashed: boolean;
   steppedUp: boolean;
   steppedUpHeight: number;
+  driftTierUp: 0 | 1 | 2 | 3;
+  miniTurboTriggered: 0 | 1 | 2 | 3;
 }
 
 /**
@@ -344,6 +359,13 @@ export class CharacterController {
   public dashTimer = 0;
   public dashCooldown = 0;
   public dashDir = new THREE.Vector3(0, 0, -1);
+  public isDrifting = false;
+  public driftDir = 0; // -1 = left drift, +1 = right drift, 0 = none
+  public driftChargeTime = 0;
+  public driftTier: 0 | 1 | 2 | 3 = 0;
+  public driftSlipAngle = 0;
+  public miniTurboTimer = 0;
+  public miniTurboTier: 0 | 1 | 2 | 3 = 0;
   public activePlatform: MovingPlatformState | null = null;
   public groundY = 0;
 
@@ -356,6 +378,8 @@ export class CharacterController {
     dashed: false,
     steppedUp: false,
     steppedUpHeight: 0,
+    driftTierUp: 0,
+    miniTurboTriggered: 0,
   };
   private readonly grid = new StaticColliderGrid();
   private cachedCollidersRef: AabbCollider[] | null = null;
@@ -379,6 +403,13 @@ export class CharacterController {
     this.canDoubleJump = true;
     this.dashTimer = 0;
     this.dashCooldown = 0;
+    this.isDrifting = false;
+    this.driftDir = 0;
+    this.driftChargeTime = 0;
+    this.driftTier = 0;
+    this.driftSlipAngle = 0;
+    this.miniTurboTimer = 0;
+    this.miniTurboTier = 0;
     this.steerDelta = 0;
     this.activePlatform = null;
     this.groundY = pos.y;
@@ -577,6 +608,8 @@ export class CharacterController {
     events.dashed = false;
     events.steppedUp = false;
     events.steppedUpHeight = 0;
+    events.driftTierUp = 0;
+    events.miniTurboTriggered = 0;
 
     this.ensureBroadphase(staticColliders);
 
@@ -590,6 +623,10 @@ export class CharacterController {
 
     // 2. Cooldowns & Input Timers
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    if (this.miniTurboTimer > 0) {
+      this.miniTurboTimer = Math.max(0, this.miniTurboTimer - dt);
+      if (this.miniTurboTimer === 0) this.miniTurboTier = 0;
+    }
     if (this.jumpBufferTimer > 0) this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     if (input.jumpPressed) this.jumpBufferTimer = PHYSICS_CONSTANTS.JUMP_BUFFER_TIME;
 
@@ -618,10 +655,87 @@ export class CharacterController {
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.steerDelta = THREE.MathUtils.clamp(diff, -1, 1);
-      this.yaw += diff * (1 - Math.exp(-steerRate * dt));
+      const effectiveSteerRate = this.isDrifting ? steerRate * 1.18 : steerRate;
+      this.yaw += diff * (1 - Math.exp(-effectiveSteerRate * dt));
     } else {
       this.steerDelta = 0;
     }
+
+    // 3b. Handbrake Drift & 3-Tier Mini-Turbo charge/release
+    const preHorizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const driftHeld = Boolean(input.driftHeld);
+    if (this.grounded && driftHeld && this.dashTimer <= 0) {
+      if (!this.isDrifting) {
+        if (
+          preHorizSpeed >= PHYSICS_CONSTANTS.DRIFT_MIN_SPEED &&
+          (Math.abs(input.moveX) > 0.08 || Math.abs(this.steerDelta) > 0.04)
+        ) {
+          this.isDrifting = true;
+          this.driftDir =
+            Math.abs(input.moveX) > 0.08
+              ? input.moveX > 0
+                ? 1
+                : -1
+              : this.steerDelta < 0
+                ? 1
+                : -1;
+          this.driftChargeTime = 0;
+          this.driftTier = 0;
+        }
+      } else if (preHorizSpeed < PHYSICS_CONSTANTS.DRIFT_CANCEL_SPEED) {
+        this.isDrifting = false;
+        this.driftDir = 0;
+        this.driftChargeTime = 0;
+        this.driftTier = 0;
+      } else {
+        // Charge mini-turbo faster when leaning deeply into the slide direction
+        const steerBonus = 1.0 + 0.35 * Math.min(1, Math.abs(input.moveX));
+        this.driftChargeTime += dt * steerBonus;
+        const prevTier = this.driftTier;
+        if (this.driftChargeTime >= PHYSICS_CONSTANTS.DRIFT_TIER3_TIME) {
+          this.driftTier = 3;
+        } else if (this.driftChargeTime >= PHYSICS_CONSTANTS.DRIFT_TIER2_TIME) {
+          this.driftTier = 2;
+        } else if (this.driftChargeTime >= PHYSICS_CONSTANTS.DRIFT_TIER1_TIME) {
+          this.driftTier = 1;
+        }
+        if (this.driftTier > prevTier) {
+          events.driftTierUp = this.driftTier;
+        }
+      }
+    } else if (this.isDrifting) {
+      // Release drift -> fire mini-turbo exit burst if charged >= Tier 1
+      if (this.driftTier >= 1) {
+        const tier = this.driftTier;
+        const boostSpeed =
+          tier === 3
+            ? PHYSICS_CONSTANTS.MINI_TURBO_SPEED_3
+            : tier === 2
+              ? PHYSICS_CONSTANTS.MINI_TURBO_SPEED_2
+              : PHYSICS_CONSTANTS.MINI_TURBO_SPEED_1;
+        const boostDur =
+          tier === 3
+            ? PHYSICS_CONSTANTS.MINI_TURBO_DUR_3
+            : tier === 2
+              ? PHYSICS_CONSTANTS.MINI_TURBO_DUR_2
+              : PHYSICS_CONSTANTS.MINI_TURBO_DUR_1;
+        this.miniTurboTier = tier;
+        this.miniTurboTimer = boostDur;
+        events.miniTurboTriggered = tier;
+        const dirX = Math.sin(this.yaw);
+        const dirZ = Math.cos(this.yaw);
+        const nextSpeed = Math.max(preHorizSpeed, boostSpeed);
+        this.velocity.x = dirX * nextSpeed;
+        this.velocity.z = dirZ * nextSpeed;
+      }
+      this.isDrifting = false;
+      this.driftDir = 0;
+      this.driftChargeTime = 0;
+      this.driftTier = 0;
+    }
+
+    const targetSlip = this.isDrifting ? -this.driftDir * 0.36 : 0;
+    this.driftSlipAngle = THREE.MathUtils.damp(this.driftSlipAngle, targetSlip, 12, dt);
 
     // 4. Dash activation
     if (input.dashPressed && this.dashCooldown <= 0 && this.dashTimer <= 0) {
@@ -645,31 +759,64 @@ export class CharacterController {
       this.velocity.x = _dashVec.x;
       this.velocity.z = _dashVec.z;
     } else {
-      const targetSpeed = input.sprintHeld ? this.sprintSpeed : this.walkSpeed;
+      const miniTurboSpeed =
+        this.miniTurboTimer > 0
+          ? this.miniTurboTier === 3
+            ? PHYSICS_CONSTANTS.MINI_TURBO_SPEED_3
+            : this.miniTurboTier === 2
+              ? PHYSICS_CONSTANTS.MINI_TURBO_SPEED_2
+              : PHYSICS_CONSTANTS.MINI_TURBO_SPEED_1
+          : 0;
+      const baseTarget = input.sprintHeld ? this.sprintSpeed : this.walkSpeed;
+      const targetSpeed = Math.max(baseTarget, miniTurboSpeed);
       const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
 
       if (this.grounded) {
-        const effectiveFriction = this.groundFriction * traction;
-        const effectiveAccel = this.groundAccel * (0.55 + 0.45 * traction);
+        if (this.isDrifting) {
+          // Drift physics: preserve forward speed while loosening lateral grip for sweeping controlled slides
+          const fwdX = Math.sin(this.yaw);
+          const fwdZ = Math.cos(this.yaw);
+          const rightX = -Math.cos(this.yaw);
+          const rightZ = Math.sin(this.yaw);
+          let vFwd = this.velocity.x * fwdX + this.velocity.z * fwdZ;
+          let vLat = this.velocity.x * rightX + this.velocity.z * rightZ;
 
-        if (horizSpeed > 0.01) {
-          const drop = horizSpeed * effectiveFriction * dt;
-          const newSpeed = Math.max(0, horizSpeed - drop);
-          const ratio = newSpeed / horizSpeed;
-          this.velocity.x *= ratio;
-          this.velocity.z *= ratio;
-        }
-        if (wishMag > 0.05) {
-          const desiredX = _wishDir.x * targetSpeed;
-          const desiredZ = _wishDir.z * targetSpeed;
-          const accelStep = effectiveAccel * dt;
-          const dx = desiredX - this.velocity.x;
-          const dz = desiredZ - this.velocity.z;
-          const dLen = Math.hypot(dx, dz);
-          if (dLen > 0.001) {
-            const stepScale = Math.min(1, accelStep / dLen);
-            this.velocity.x += dx * stepScale;
-            this.velocity.z += dz * stepScale;
+          const desiredFwd = wishMag > 0.05 ? Math.max(targetSpeed * 0.92, vFwd) : vFwd;
+          vFwd = THREE.MathUtils.lerp(vFwd, desiredFwd, 1 - Math.exp(-3.8 * dt));
+          vFwd *= Math.max(0, 1 - 1.15 * dt);
+          // Controlled tail-out slip opposite the turn direction, gently damped
+          vLat += -this.driftDir * 3.8 * dt;
+          vLat *= Math.exp(-PHYSICS_CONSTANTS.DRIFT_LATERAL_GRIP * traction * dt);
+
+          this.velocity.x = fwdX * vFwd + rightX * vLat;
+          this.velocity.z = fwdZ * vFwd + rightZ * vLat;
+        } else {
+          const effectiveFriction =
+            this.miniTurboTimer > 0 ? this.groundFriction * 0.08 : this.groundFriction * traction;
+          const effectiveAccel =
+            this.groundAccel * (this.miniTurboTimer > 0 ? 1.5 : 0.55 + 0.45 * traction);
+
+          if (horizSpeed > 0.01) {
+            const drop = horizSpeed * effectiveFriction * dt;
+            const newSpeed = Math.max(0, horizSpeed - drop);
+            const ratio = newSpeed / horizSpeed;
+            this.velocity.x *= ratio;
+            this.velocity.z *= ratio;
+          }
+          if (wishMag > 0.05 || this.miniTurboTimer > 0) {
+            const driveDirX = wishMag > 0.05 ? _wishDir.x : Math.sin(this.yaw);
+            const driveDirZ = wishMag > 0.05 ? _wishDir.z : Math.cos(this.yaw);
+            const desiredX = driveDirX * targetSpeed;
+            const desiredZ = driveDirZ * targetSpeed;
+            const accelStep = effectiveAccel * dt;
+            const dx = desiredX - this.velocity.x;
+            const dz = desiredZ - this.velocity.z;
+            const dLen = Math.hypot(dx, dz);
+            if (dLen > 0.001) {
+              const stepScale = Math.min(1, accelStep / dLen);
+              this.velocity.x += dx * stepScale;
+              this.velocity.z += dz * stepScale;
+            }
           }
         }
       } else if (wishMag > 0.05) {

@@ -261,3 +261,58 @@ describe('Track definitions & medal tiers', () => {
     expect(computeMedalTier(37.0, 'obsidian_ridge')).toBe('none');
   });
 });
+
+describe('Handbrake drift & mini-turbo mechanics', () => {
+  it('charges drift tiers while steering at speed and fires mini-turbo on release', () => {
+    const ctrl = new CharacterController();
+    ctrl.reset(new THREE.Vector3(0, 0, 0), Math.PI);
+    ctrl.velocity.set(0, 0, -16);
+
+    const seenTiers: number[] = [];
+    for (let i = 0; i < 160; i++) {
+      const ev = ctrl.step(
+        1 / 60,
+        makeInput({ moveX: 1, moveZ: 1, sprintHeld: true, driftHeld: true }),
+        0,
+        [flatGround],
+        [],
+        [],
+        [],
+      );
+      if (ev.driftTierUp > 0) seenTiers.push(ev.driftTierUp);
+    }
+
+    expect(ctrl.isDrifting).toBe(true);
+    expect(ctrl.driftTier).toBeGreaterThanOrEqual(2);
+    expect(seenTiers).toContain(1);
+    expect(seenTiers).toContain(2);
+
+    // Release drift -> triggers mini-turbo speed burst along heading
+    const releaseEv = ctrl.step(
+      1 / 60,
+      makeInput({ moveZ: 1, sprintHeld: true, driftHeld: false }),
+      0,
+      [flatGround],
+      [],
+      [],
+      [],
+    );
+
+    expect(releaseEv.miniTurboTriggered).toBeGreaterThanOrEqual(2);
+    expect(ctrl.isDrifting).toBe(false);
+    expect(ctrl.miniTurboTimer).toBeGreaterThan(0);
+    expect(Math.hypot(ctrl.velocity.x, ctrl.velocity.z)).toBeGreaterThan(25);
+  });
+
+  it('awards escalating combo scores for drift boost tiers 1, 2, and 3', () => {
+    const scoring = new ScoringManager();
+    const t1 = scoring.awardDriftBoost(1);
+    const t2 = scoring.awardDriftBoost(2);
+    const t3 = scoring.awardDriftBoost(3);
+    expect(t1.label).toBe('DRIFT BOOST');
+    expect(t2.label).toBe('SUPER DRIFT');
+    expect(t3.label).toBe('APEX DRIFT!');
+    expect(t3.pointsAdded).toBeGreaterThan(t2.pointsAdded);
+    expect(t2.pointsAdded).toBeGreaterThan(t1.pointsAdded);
+  });
+});

@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { CloudFog, CloudRain, RefreshCw, Sun, Sunset, Trophy, X } from 'lucide-react';
+import { TRACK_DEFINITIONS, TRACK_ORDER } from '../game/tracks';
 import { GhostFrame, LeaderboardEntry, TrackId, WeatherType } from '../game/types';
 import { fetchGlobalLeaderboard, submitLapResult } from '../services/leaderboardApi';
 
@@ -71,6 +72,8 @@ export function LeaderboardModal({
   score,
   onSubmitted,
 }: LeaderboardModalProps) {
+  const activeTrackId: TrackId = trackId === 'obsidian_ridge' ? 'obsidian_ridge' : 'canyon';
+  const [selectedTrack, setSelectedTrack] = useState<TrackId>(activeTrackId);
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,11 +91,11 @@ export function LeaderboardModal({
     isError: boolean;
   } | null>(null);
 
-  const loadLeaderboard = useCallback(async () => {
+  const loadLeaderboard = useCallback(async (targetTrack: TrackId) => {
     setLoading(true);
     setError(null);
     try {
-      const result = await fetchGlobalLeaderboard();
+      const result = await fetchGlobalLeaderboard(targetTrack);
       setEntries(result.entries);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load global leaderboard.');
@@ -103,9 +106,14 @@ export function LeaderboardModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setSelectedTrack(activeTrackId);
     setSubmitStatus(null);
-    void loadLeaderboard();
-  }, [isOpen, loadLeaderboard]);
+  }, [isOpen, activeTrackId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void loadLeaderboard(selectedTrack);
+  }, [isOpen, selectedTrack, loadLeaderboard]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -138,7 +146,7 @@ export function LeaderboardModal({
         playerName: trimmed,
         lapTime: submittableLapTime,
         weather,
-        trackId,
+        trackId: activeTrackId,
         bestCombo,
         score,
         ghostFrames,
@@ -146,8 +154,8 @@ export function LeaderboardModal({
       setEntries(res.entries);
       setSubmitStatus({
         message: res.madeTop10
-          ? `Ranked #${res.rank} on the Global Top 10`
-          : `Lap recorded at #${res.rank} globally`,
+          ? `Ranked #${res.rank} on ${TRACK_DEFINITIONS[activeTrackId].name} Top 10`
+          : `Lap recorded at #${res.rank} on ${TRACK_DEFINITIONS[activeTrackId].name}`,
         highlightId: res.entry.id,
         isError: false,
       });
@@ -190,7 +198,7 @@ export function LeaderboardModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void loadLeaderboard()}
+              onClick={() => void loadLeaderboard(selectedTrack)}
               disabled={loading}
               aria-label="Refresh leaderboard"
               className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 transition-colors hover:border-sky-400 hover:text-sky-300 disabled:opacity-50"
@@ -208,8 +216,38 @@ export function LeaderboardModal({
           </div>
         </div>
 
-        {/* Submit Fastest Lap Bar (shown when a valid completed lap is ready) */}
-        {submittableLapTime !== null && (
+        {/* Circuit Tabs */}
+        <div
+          role="tablist"
+          aria-label="Circuit leaderboard tabs"
+          className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 p-1"
+        >
+          {TRACK_ORDER.map((id) => {
+            const active = selectedTrack === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  setSubmitStatus(null);
+                  setSelectedTrack(id);
+                }}
+                className={`rounded-lg px-3 py-2 text-xs font-extrabold tracking-wide uppercase transition-colors ${
+                  active
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                {TRACK_DEFINITIONS[id].name}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Submit Fastest Lap Bar (shown when a valid completed lap matches the viewed circuit) */}
+        {submittableLapTime !== null && selectedTrack === activeTrackId && (
           <form
             onSubmit={handleSubmit}
             className="mt-4 flex flex-col gap-3 rounded-xl border border-sky-500/35 bg-slate-900/90 p-3.5 sm:flex-row sm:items-center sm:justify-between"
@@ -269,7 +307,7 @@ export function LeaderboardModal({
               <p className="text-sm font-medium text-rose-300">{error}</p>
               <button
                 type="button"
-                onClick={() => void loadLeaderboard()}
+                onClick={() => void loadLeaderboard(selectedTrack)}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400"
               >
                 Retry
@@ -340,7 +378,9 @@ export function LeaderboardModal({
         </div>
 
         <div className="mt-4 flex items-center justify-between text-[11px] text-slate-400">
-          <span>Global rankings show top 10 single-lap times across all weather conditions.</span>
+          <span>
+            {TRACK_DEFINITIONS[selectedTrack].name} Top 10 single-lap times across all weather conditions.
+          </span>
           <button
             type="button"
             onClick={onClose}

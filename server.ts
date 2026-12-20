@@ -39,6 +39,7 @@ export const SEED_ENTRIES: StoredLeaderboardEntry[] = [
     bestCombo: 9,
     score: 8450,
     recordedAt: '2026-11-12T10:15:00.000Z',
+    trackId: 'canyon',
   },
   {
     id: 'seed-2',
@@ -48,6 +49,7 @@ export const SEED_ENTRIES: StoredLeaderboardEntry[] = [
     bestCombo: 8,
     score: 7920,
     recordedAt: '2026-11-14T14:30:00.000Z',
+    trackId: 'canyon',
   },
   {
     id: 'seed-3',
@@ -57,6 +59,7 @@ export const SEED_ENTRIES: StoredLeaderboardEntry[] = [
     bestCombo: 7,
     score: 7180,
     recordedAt: '2026-11-15T09:05:00.000Z',
+    trackId: 'canyon',
   },
   {
     id: 'seed-4',
@@ -66,6 +69,7 @@ export const SEED_ENTRIES: StoredLeaderboardEntry[] = [
     bestCombo: 6,
     score: 6540,
     recordedAt: '2026-11-16T18:45:00.000Z',
+    trackId: 'canyon',
   },
   {
     id: 'seed-5',
@@ -75,6 +79,7 @@ export const SEED_ENTRIES: StoredLeaderboardEntry[] = [
     bestCombo: 6,
     score: 6100,
     recordedAt: '2026-11-18T11:20:00.000Z',
+    trackId: 'canyon',
   },
   {
     id: 'seed-6',
@@ -84,6 +89,7 @@ export const SEED_ENTRIES: StoredLeaderboardEntry[] = [
     bestCombo: 5,
     score: 5420,
     recordedAt: '2026-11-20T16:10:00.000Z',
+    trackId: 'canyon',
   },
   {
     id: 'seed-7',
@@ -93,6 +99,7 @@ export const SEED_ENTRIES: StoredLeaderboardEntry[] = [
     bestCombo: 4,
     score: 4890,
     recordedAt: '2026-11-22T20:00:00.000Z',
+    trackId: 'canyon',
   },
   {
     id: 'seed-8',
@@ -102,8 +109,76 @@ export const SEED_ENTRIES: StoredLeaderboardEntry[] = [
     bestCombo: 4,
     score: 4310,
     recordedAt: '2026-11-25T08:40:00.000Z',
+    trackId: 'canyon',
   },
 ];
+
+export const OBSIDIAN_SEED_ENTRIES: StoredLeaderboardEntry[] = [
+  {
+    id: 'obs-seed-1',
+    playerName: 'V. MOROZOV',
+    lapTime: 20.14,
+    weather: 'sunset',
+    bestCombo: 8,
+    score: 8820,
+    recordedAt: '2026-12-01T17:20:00.000Z',
+    trackId: 'obsidian_ridge',
+  },
+  {
+    id: 'obs-seed-2',
+    playerName: 'H. SATO',
+    lapTime: 21.05,
+    weather: 'clear',
+    bestCombo: 7,
+    score: 7940,
+    recordedAt: '2026-12-02T12:10:00.000Z',
+    trackId: 'obsidian_ridge',
+  },
+  {
+    id: 'obs-seed-3',
+    playerName: 'L. FERREIRA',
+    lapTime: 22.38,
+    weather: 'rain',
+    bestCombo: 7,
+    score: 7260,
+    recordedAt: '2026-12-04T09:40:00.000Z',
+    trackId: 'obsidian_ridge',
+  },
+  {
+    id: 'obs-seed-4',
+    playerName: 'T. ALVAREZ',
+    lapTime: 24.19,
+    weather: 'fog',
+    bestCombo: 6,
+    score: 6410,
+    recordedAt: '2026-12-05T19:05:00.000Z',
+    trackId: 'obsidian_ridge',
+  },
+  {
+    id: 'obs-seed-5',
+    playerName: 'K. NOVAK',
+    lapTime: 25.84,
+    weather: 'sunset',
+    bestCombo: 5,
+    score: 5790,
+    recordedAt: '2026-12-06T16:30:00.000Z',
+    trackId: 'obsidian_ridge',
+  },
+  {
+    id: 'obs-seed-6',
+    playerName: 'J. PARK',
+    lapTime: 27.62,
+    weather: 'clear',
+    bestCombo: 4,
+    score: 4980,
+    recordedAt: '2026-12-07T08:15:00.000Z',
+    trackId: 'obsidian_ridge',
+  },
+];
+
+function getEntryTrackId(entry: StoredLeaderboardEntry): TrackId {
+  return entry.trackId === 'obsidian_ridge' ? 'obsidian_ridge' : 'canyon';
+}
 
 function sortEntries(list: StoredLeaderboardEntry[]): StoredLeaderboardEntry[] {
   return [...list].sort((a, b) => {
@@ -128,13 +203,23 @@ export class JsonFileLeaderboardStore implements LeaderboardStore {
         const raw = fs.readFileSync(this.filePath, 'utf8');
         const parsed = JSON.parse(raw) as unknown;
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return sortEntries(parsed as StoredLeaderboardEntry[]);
+          const loaded = (parsed as StoredLeaderboardEntry[]).map((e) => ({
+            ...e,
+            trackId: getEntryTrackId(e),
+          }));
+          const hasObsidian = loaded.some((e) => getEntryTrackId(e) === 'obsidian_ridge');
+          if (!hasObsidian) {
+            const upgraded = sortEntries([...loaded, ...OBSIDIAN_SEED_ENTRIES]);
+            this.writeToDisk(upgraded);
+            return upgraded;
+          }
+          return sortEntries(loaded);
         }
       }
     } catch {
       // Fallback to seed data if store is unreadable
     }
-    const seeded = sortEntries(SEED_ENTRIES);
+    const seeded = sortEntries([...SEED_ENTRIES, ...OBSIDIAN_SEED_ENTRIES]);
     this.writeToDisk(seeded);
     return seeded;
   }
@@ -336,9 +421,13 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Express
     res.json({ ok: true, entries: store.getAll().length });
   });
 
-  app.get('/api/leaderboard', (_req: Request, res: Response) => {
-    const sorted = sortEntries(store.getAll());
+  app.get('/api/leaderboard', (req: Request, res: Response) => {
+    const queryTrack = req.query.trackId;
+    const trackId: TrackId = isValidTrackId(queryTrack) ? queryTrack : 'canyon';
+    const filtered = store.getAll().filter((e) => getEntryTrackId(e) === trackId);
+    const sorted = sortEntries(filtered);
     res.json({
+      trackId,
       entries: sorted.slice(0, 10),
       totalEntries: sorted.length,
     });
@@ -415,15 +504,21 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Express
       trackId,
     };
 
-    const sorted = sortEntries([...store.getAll(), newEntry]).slice(0, 50);
-    store.replaceAll(sorted);
+    const existing = store.getAll();
+    const sameTrackSorted = sortEntries([
+      ...existing.filter((item) => getEntryTrackId(item) === trackId),
+      newEntry,
+    ]).slice(0, 50);
+    const otherTracks = existing.filter((item) => getEntryTrackId(item) !== trackId);
+    store.replaceAll([...sameTrackSorted, ...otherTracks]);
 
-    const rankIndex = sorted.findIndex((item) => item.id === newEntry.id);
-    const rank = rankIndex >= 0 ? rankIndex + 1 : sorted.length + 1;
+    const rankIndex = sameTrackSorted.findIndex((item) => item.id === newEntry.id);
+    const rank = rankIndex >= 0 ? rankIndex + 1 : sameTrackSorted.length + 1;
 
     res.status(201).json({
+      trackId,
       entry: newEntry,
-      entries: sorted.slice(0, 10),
+      entries: sameTrackSorted.slice(0, 10),
       rank,
       madeTop10: rank <= 10,
     });

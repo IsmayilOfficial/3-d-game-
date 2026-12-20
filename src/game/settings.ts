@@ -111,6 +111,7 @@ export type BindableAction =
   | 'jump'
   | 'sprint'
   | 'dash'
+  | 'drift'
   | 'respawn'
   | 'cameraMode'
   | 'ghost';
@@ -137,6 +138,7 @@ export const DEFAULT_KEYBINDINGS: KeyBindings = {
   jump: 'Space',
   sprint: 'ShiftLeft',
   dash: 'KeyF',
+  drift: 'KeyX',
   respawn: 'KeyR',
   cameraMode: 'KeyC',
   ghost: 'KeyG',

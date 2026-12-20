@@ -59,7 +59,8 @@ interface ParticleSlot {
   color: THREE.Color;
 }
 
-const PARTICLE_COUNT = 72;
+const PARTICLE_COUNT = 128;
+const SKID_MAX = 360;
 
 export interface DebugGameState {
   phase: GamePhase;
@@ -77,6 +78,10 @@ export interface DebugGameState {
   carPaint: CarPaintId;
   bestMedal: MedalTier;
   grounded: boolean;
+  isDrifting: boolean;
+  driftTier: 0 | 1 | 2 | 3;
+  miniTurboActive: boolean;
+  skidCount: number;
   position: { x: number; y: number; z: number };
   velocity: { x: number; y: number; z: number };
   yaw: number;
@@ -136,6 +141,13 @@ export class StriderGameEngine {
 
   private readonly particlesMesh: THREE.InstancedMesh;
   private readonly particles: ParticleSlot[] = [];
+  private readonly skidMesh: THREE.InstancedMesh;
+  private skidCursor = 0;
+  private skidCount = 0;
+  private skidEmitTimer = 0;
+  private tireScreechTimer = 0;
+  private sparkEmitTimer = 0;
+  private nitroSpeedLinesIntensity = 0;
   private staticTrackRects: MinimapTrackRect[] = [];
 
   private settings: GameSettings;
@@ -397,6 +409,23 @@ export class StriderGameEngine {
     if (this.particlesMesh.instanceColor) this.particlesMesh.instanceColor.needsUpdate = true;
     this.scene.add(this.particlesMesh);
 
+    // 8b. Pooled InstancedMesh tire skid marks (ring buffer, zero GC)
+    const skidGeo = new THREE.PlaneGeometry(0.32, 0.78);
+    skidGeo.rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_MAX);
+    this.skidMesh.frustumCulled = false;
+    this.clearSkidMarks();
+    this.scene.add(this.skidMesh);
+
     this.applySettings(this.settings);
     this.resetRunState();
 
@@ -449,6 +478,10 @@ export class StriderGameEngine {
         carPaint: this.settings.carPaint,
         bestMedal: this.bestMedal,
         grounded: this.controller.grounded,
+        isDrifting: this.controller.isDrifting,
+        driftTier: this.controller.driftTier,
+        miniTurboActive: this.controller.miniTurboTimer > 0,
+        skidCount: this.skidCount,
         position: {
           x: this.controller.position.x,
           y: this.controller.position.y,
@@ -1026,6 +1059,11 @@ export class StriderGameEngine {
     this.weather.reset();
     this.ghost.resetRun();
     this.ghost.resetLap(this.controller, this.playerRig);
+    this.clearSkidMarks();
+    this.skidEmitTimer = 0;
+    this.tireScreechTimer = 0;
+    this.sparkEmitTimer = 0;
+    this.nitroSpeedLinesIntensity = 0;
 
     // Reset checkpoints
     this.level.checkpoints.forEach((cp, idx) => {
@@ -1081,6 +1119,70 @@ export class StriderGameEngine {
         p.size = 0.65 + this.rng.next() * 0.8;
         p.color.setHex(hexColor);
         spawned++;
+      }
+    }
+  }
+
+  private clearSkidMarks(): void {
+    this.skidCursor = 0;
+    this.skidCount = 0;
+    for (let i = 0; i < SKID_MAX; i++) {
+      _dummy.position.set(0, -999, 0);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(0.001);
+      _dummy.updateMatrix();
+      this.skidMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private emitRearTireSkidAndSparks(yaw: number, emitSkid: boolean, emitSparks: boolean, sparkColor: number): void {
+    const pos = this.controller.position;
+    const sinY = Math.sin(yaw);
+    const cosY = Math.cos(yaw);
+    const rightX = -cosY;
+    const rightZ = sinY;
+    const rearOffset = -0.82;
+    const halfTrack = 0.62;
+    const skidY = this.controller.groundY + 0.04;
+
+    if (emitSkid) {
+      for (let side = -1; side <= 1; side += 2) {
+        const wx = pos.x + sinY * rearOffset + rightX * (side * halfTrack);
+        const wz = pos.z + cosY * rearOffset + rightZ * (side * halfTrack);
+        _dummy.position.set(wx, skidY, wz);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.skidMesh.setMatrixAt(this.skidCursor, _dummy.matrix);
+        this.skidCursor = (this.skidCursor + 1) % SKID_MAX;
+        if (this.skidCount < SKID_MAX) this.skidCount++;
+      }
+      this.skidMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (emitSparks) {
+      for (let side = -1; side <= 1; side += 2) {
+        const wx = pos.x + sinY * rearOffset + rightX * (side * halfTrack);
+        const wz = pos.z + cosY * rearOffset + rightZ * (side * halfTrack);
+        _vec3A.set(wx, pos.y + 0.08, wz);
+        this.spawnSpark(_vec3A, sparkColor, -sinY * 5.5 + (this.rng.next() - 0.5) * 3.0, 2.2 + this.rng.next() * 3.2, -cosY * 5.5 + (this.rng.next() - 0.5) * 3.0);
+      }
+    }
+  }
+
+  private spawnSpark(origin: THREE.Vector3, hexColor: number, vx: number, vy: number, vz: number): void {
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const p = this.particles[i];
+      if (!p.active) {
+        p.active = true;
+        p.pos.copy(origin);
+        p.vel.set(vx, vy, vz);
+        p.maxLife = 0.16 + this.rng.next() * 0.14;
+        p.life = p.maxLife;
+        p.size = 0.42 + this.rng.next() * 0.35;
+        p.color.setHex(hexColor);
+        return;
       }
     }
   }
@@ -1504,6 +1606,9 @@ export class StriderGameEngine {
       this.cameraRig.addTrauma(weight * 0.28);
       this.audio.playLand(events.landedImpactSpeed);
       this.spawnBurst(this.controller.position, 0xd6d3d1, Math.round(6 + weight * 8), 4.8);
+      if (events.landedImpactSpeed > 9.0 && horizSpeed > 8.0) {
+        this.emitRearTireSkidAndSparks(this.controller.yaw, true, false, 0xfbbf24);
+      }
       if (events.landedImpactSpeed > 5.0) {
         this.scoring.refreshComboOnLanding();
       }
@@ -1516,13 +1621,94 @@ export class StriderGameEngine {
       this.spawnBurst(this.controller.position, 0x38bdf8, 14, 7.5);
     }
 
+    if (events.driftTierUp !== 0) {
+      const tier: 1 | 2 | 3 = events.driftTierUp;
+      this.audio.playDriftTierUp(tier);
+      const tierColor = tier === 3 ? 0xf43f5e : tier === 2 ? 0xfbbf24 : 0x38bdf8;
+      this.emitRearTireSkidAndSparks(this.controller.yaw, false, true, tierColor);
+      this.spawnBurst(this.controller.position, tierColor, 6, 4.2);
+      this.emitHud();
+    }
+
+    if (events.miniTurboTriggered !== 0) {
+      const tier: 1 | 2 | 3 = events.miniTurboTriggered;
+      this.squashY = 0.84;
+      this.squashXZ = 1.16;
+      this.cameraRig.boostFovTimer = Math.max(this.cameraRig.boostFovTimer, 0.35 + tier * 0.16);
+      this.cameraRig.addTrauma(0.14 + tier * 0.08);
+      this.audio.playMiniTurbo(tier);
+      const tierColor = tier === 3 ? 0xf43f5e : tier === 2 ? 0xfbbf24 : 0x38bdf8;
+      this.spawnBurst(this.controller.position, tierColor, 12 + tier * 4, 8.2);
+      this.scoring.awardDriftBoost(tier);
+      this.emitHud();
+    }
+
     if (events.wallImpactSpeed > 5.0) {
       this.cameraRig.addTrauma(0.18);
       this.audio.playWallBump(events.wallImpactSpeed);
       _vec3B.copy(this.controller.position);
       _vec3B.y += 0.9;
-      this.spawnBurst(_vec3B, 0xf97316, 7, 5.5);
+      this.spawnBurst(_vec3B, 0xf97316, 10, 6.2);
+      this.spawnBurst(_vec3B, 0xfef08a, 5, 8.0);
     }
+
+    // Continuous tire skid marks & sparks during drifting or hard cornering at speed
+    const hardCornering =
+      this.controller.grounded && horizSpeed > 13.5 && Math.abs(this.controller.steerDelta) > 0.48;
+    if (this.controller.grounded && (this.controller.isDrifting || hardCornering)) {
+      this.skidEmitTimer -= dt;
+      if (this.skidEmitTimer <= 0) {
+        this.skidEmitTimer = this.controller.isDrifting ? 0.028 : 0.048;
+        this.emitRearTireSkidAndSparks(
+          this.controller.yaw + this.controller.driftSlipAngle,
+          true,
+          false,
+          0xffffff,
+        );
+      }
+      if (this.controller.isDrifting) {
+        this.sparkEmitTimer -= dt;
+        if (this.sparkEmitTimer <= 0) {
+          this.sparkEmitTimer = 0.032;
+          const tier = this.controller.driftTier;
+          const sparkColor =
+            tier === 3 ? 0xf43f5e : tier === 2 ? 0xfbbf24 : tier === 1 ? 0x38bdf8 : 0xfef08a;
+          this.emitRearTireSkidAndSparks(
+            this.controller.yaw + this.controller.driftSlipAngle,
+            false,
+            true,
+            sparkColor,
+          );
+        }
+        this.tireScreechTimer -= dt;
+        if (this.tireScreechTimer <= 0) {
+          this.tireScreechTimer = 0.075;
+          this.audio.playTireScreechPulse(Math.min(1, horizSpeed / 19));
+        }
+      }
+    } else {
+      this.skidEmitTimer = 0;
+      this.sparkEmitTimer = 0;
+      this.tireScreechTimer = 0;
+    }
+
+    // Smooth nitro speed lines intensity for dashing, mini-turbo, boost pads, and top speed
+    const speedLinesTarget =
+      this.controller.dashTimer > 0
+        ? 1.0
+        : this.controller.miniTurboTimer > 0
+          ? Math.min(1, 0.55 + this.controller.miniTurboTier * 0.16)
+          : this.cameraRig.boostFovTimer > 0
+            ? 0.72
+            : horizSpeed > 22.0
+              ? Math.min(0.45, (horizSpeed - 22.0) / 10.0)
+              : 0;
+    this.nitroSpeedLinesIntensity = THREE.MathUtils.damp(
+      this.nitroSpeedLinesIntensity,
+      speedLinesTarget,
+      speedLinesTarget > this.nitroSpeedLinesIntensity ? 14 : 6,
+      dt,
+    );
 
     if (
       this.weather.getRainWeight() > 0.35 &&
@@ -1568,7 +1754,10 @@ export class StriderGameEngine {
       dt,
     );
 
-    const targetRoll = -this.controller.steerDelta * Math.min(1, horizSpeed / 12) * 0.14;
+    this.playerRig.bodyPivot.rotation.y = this.controller.driftSlipAngle;
+
+    const driftRollBoost = this.controller.isDrifting ? this.controller.driftDir * 0.08 : 0;
+    const targetRoll = -this.controller.steerDelta * Math.min(1, horizSpeed / 12) * 0.14 + driftRollBoost;
     this.playerRig.bodyPivot.rotation.z = THREE.MathUtils.damp(
       this.playerRig.bodyPivot.rotation.z,
       targetRoll,
@@ -1596,10 +1785,13 @@ export class StriderGameEngine {
     this.playerRig.wheelRL.rotation.x += wheelSpinDelta;
     this.playerRig.wheelRR.rotation.x += wheelSpinDelta;
 
-    const boosting = this.controller.dashTimer > 0 || this.cameraRig.boostFovTimer > 0;
+    const boosting =
+      this.controller.dashTimer > 0 ||
+      this.controller.miniTurboTimer > 0 ||
+      this.cameraRig.boostFovTimer > 0;
     const drivingFast = horizSpeed > 12;
     const flameTarget = boosting
-      ? 1.55 + Math.sin(this.visualTime * 45) * 0.3
+      ? 1.65 + Math.sin(this.visualTime * 48) * 0.35
       : drivingFast
         ? 0.55 + Math.sin(this.visualTime * 30) * 0.12
         : 0.18;
@@ -1730,6 +1922,14 @@ export class StriderGameEngine {
       orbsCollected: this.orbsCollected,
       health: this.health,
       dashCooldownRatio: this.controller.dashCooldown / this.controller.dashCooldownMax,
+      isDrifting: this.controller.isDrifting,
+      driftChargeRatio: Math.min(
+        1,
+        this.controller.driftChargeTime / PHYSICS_CONSTANTS.DRIFT_TIER3_TIME,
+      ),
+      driftTier: this.controller.driftTier,
+      miniTurboActive: this.controller.miniTurboTimer > 0,
+      nitroSpeedLinesIntensity: this.nitroSpeedLinesIntensity,
       score: this.scoring.score,
       combo: this.scoring.combo,
       comboMultiplier: this.scoring.getMultiplier(),
@@ -2016,6 +2216,8 @@ export class StriderGameEngine {
     this.envTex.dispose();
     this.particlesMesh.geometry.dispose();
     (this.particlesMesh.material as THREE.Material).dispose();
+    this.skidMesh.geometry.dispose();
+    (this.skidMesh.material as THREE.Material).dispose();
     this.dofPost.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement) {

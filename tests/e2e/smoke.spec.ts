@@ -36,6 +36,11 @@ test('loads app, starts run, pauses, and opens leaderboard', async ({ page }) =>
   await expect(page.getByText('TOP 10 FASTEST LAPS')).toBeVisible();
   await expect(page.getByText('K. TAKAHASHI')).toBeVisible();
 
+  // Switch to Obsidian Ridge leaderboard tab and verify separate standings
+  await page.getByRole('tab', { name: /obsidian ridge/i }).click();
+  await expect(page.getByText('V. MOROZOV')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText('K. TAKAHASHI')).toBeHidden();
+
   expect(pageErrors).toEqual([]);
 });
 
@@ -204,6 +209,49 @@ test('switches track to Obsidian Ridge, selects Sunset weather & Cobalt paint, a
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('button', { name: /^sunset$/i })).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByRole('button', { name: /paint: electric cobalt/i })).toHaveAttribute('aria-pressed', 'true');
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('triggers handbrake drift, emits skid marks, and renders drift gauge', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message);
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /start run/i })).toBeVisible({ timeout: 15_000 });
+
+  await page.evaluate(() => {
+    const api = (window as unknown as {
+      __game?: { start: (opts?: { skipCountdown?: boolean }) => void };
+    }).__game;
+    api?.start({ skipCountdown: true });
+  });
+
+  // Accelerate with Nitro Dash (KeyF) to reach drift speed immediately even under software WebGL
+  await page.keyboard.down('KeyW');
+  await page.keyboard.down('ShiftLeft');
+  await page.keyboard.press('KeyF');
+  await expect(page.getByTestId('speed-lines-overlay')).toBeVisible({ timeout: 10_000 });
+
+  await page.keyboard.down('KeyD');
+  await page.keyboard.down('KeyX');
+
+  await page.waitForFunction(() => {
+    const api = (window as unknown as {
+      __game?: { getState: () => { isDrifting: boolean; skidCount: number } };
+    }).__game;
+    const s = api?.getState();
+    return Boolean(s && s.isDrifting && s.skidCount > 0);
+  }, null, { timeout: 25_000 });
+
+  await expect(page.getByTestId('drift-gauge')).toBeVisible({ timeout: 5_000 });
+
+  await page.keyboard.up('KeyX');
+  await page.keyboard.up('KeyD');
+  await page.keyboard.up('ShiftLeft');
+  await page.keyboard.up('KeyW');
 
   expect(pageErrors).toEqual([]);
 });
