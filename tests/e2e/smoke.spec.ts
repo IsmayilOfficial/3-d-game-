@@ -106,9 +106,35 @@ test('runs cinematic replay mode with camera presets and transport controls', as
   // Enter Photo Mode from Replay HUD
   await page.getByRole('button', { name: /photo mode/i }).click();
   await expect(page.getByTestId('replay-hud')).toBeHidden({ timeout: 5_000 });
+  const photoBar = page.getByTestId('photo-mode-bar');
+  await expect(photoBar).toBeVisible();
 
-  // Capture screenshot via exposed WebGL canvas.toDataURL() downloader and verify PNG download
-  const [download, dataUrl] = await Promise.all([
+  // Adjust Camera FOV (wide-angle / telephoto) and Depth of Field Gaussian blur pass
+  const fovSlider = photoBar.getByLabel(/camera field of view/i);
+  await fovSlider.fill('92');
+  await expect(photoBar.getByText('92°')).toBeVisible();
+
+  const dofSlider = photoBar.getByLabel(/depth of field/i);
+  await expect(photoBar.getByText('OFF')).toBeVisible();
+
+  // Toggle Vignette standalone (with DoF still OFF), then also combine with DoF
+  const vignetteBtn = photoBar.getByRole('button', { name: /toggle vignette/i });
+  await expect(vignetteBtn).toHaveAttribute('aria-pressed', 'false');
+  await vignetteBtn.click();
+  await expect(vignetteBtn).toHaveAttribute('aria-pressed', 'true');
+
+  await dofSlider.fill('0.75');
+  await expect(photoBar.getByText('75%')).toBeVisible();
+
+  // Trigger screenshot capture via UI button while Vignette + DoF + custom FOV are active
+  const [uiDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    photoBar.getByRole('button', { name: /capture screenshot/i }).click(),
+  ]);
+  expect(uiDownload.suggestedFilename()).toMatch(/^apex-strider-photo-.*\.png$/);
+
+  // Also verify programmatic WebGL canvas.toDataURL() return payload with DoF active
+  const [hookDownload, dataUrl] = await Promise.all([
     page.waitForEvent('download'),
     page.evaluate(() => {
       const api = (window as unknown as {
@@ -117,12 +143,67 @@ test('runs cinematic replay mode with camera presets and transport controls', as
       return api?.captureScreenshot() ?? null;
     }),
   ]);
-  expect(download.suggestedFilename()).toMatch(/^apex-strider-photo-.*\.png$/);
+  expect(hookDownload.suggestedFilename()).toMatch(/^apex-strider-photo-.*\.png$/);
   expect(dataUrl).toMatch(/^data:image\/png;base64,/);
 
-  // Also verify Capture Screenshot button & Exit Photo Mode
+  // Exit Photo Mode and verify Replay HUD returns
   await page.getByRole('button', { name: /exit photo mode/i }).click();
   await expect(page.getByTestId('replay-hud')).toBeVisible({ timeout: 5_000 });
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('switches track to Obsidian Ridge, selects Sunset weather & Cobalt paint, and renders badges', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message);
+  });
+
+  await page.goto('/');
+  const setupPanel = page.getByTestId('pre-race-setup');
+  await expect(setupPanel).toBeVisible({ timeout: 15_000 });
+
+  // Switch circuit to Obsidian Ridge
+  await setupPanel.getByRole('button', { name: /obsidian ridge/i }).click();
+  await expect(setupPanel.getByRole('button', { name: /obsidian ridge/i })).toHaveAttribute('aria-pressed', 'true');
+  await expect(setupPanel.getByText(/G 21\.0s/i)).toBeVisible();
+
+  // Select Sunset weather mode
+  await setupPanel.getByRole('button', { name: /^sunset$/i }).click();
+  await expect(setupPanel.getByRole('button', { name: /^sunset$/i })).toHaveAttribute('aria-pressed', 'true');
+
+  // Select Electric Cobalt paint swatch
+  await setupPanel.getByRole('button', { name: /paint: electric cobalt/i }).click();
+  await expect(setupPanel.getByText('Electric Cobalt')).toBeVisible();
+
+  // Confirm live engine state matches UI selections
+  const state = await page.evaluate(() => {
+    const api = (window as unknown as {
+      __game?: { getState: () => { trackId: string; weatherMode: string; carPaint: string } };
+    }).__game;
+    return api?.getState() ?? null;
+  });
+  expect(state?.trackId).toBe('obsidian_ridge');
+  expect(state?.weatherMode).toBe('sunset');
+  expect(state?.carPaint).toBe('cobalt');
+
+  // Start immediately and verify Sunset weather & Gold medal target pills appear on HUD
+  await page.evaluate(() => {
+    const api = (window as unknown as {
+      __game?: { start: (opts?: { skipCountdown?: boolean }) => void };
+    }).__game;
+    api?.start({ skipCountdown: true });
+  });
+
+  await expect(page.getByText(/golden sunset/i)).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText(/gold 21\.0s/i)).toBeVisible();
+
+  // Open Settings modal and verify Weather & Paint controls are synced
+  await page.getByRole('button', { name: /open settings/i }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^sunset$/i })).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByRole('button', { name: /paint: electric cobalt/i })).toHaveAttribute('aria-pressed', 'true');
 
   expect(pageErrors).toEqual([]);
 });

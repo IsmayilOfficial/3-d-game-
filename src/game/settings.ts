@@ -1,4 +1,107 @@
+import { isValidTrackId } from './tracks';
+import { TrackId, WeatherMode } from './types';
+
 export type QualityPreset = 'low' | 'medium' | 'high';
+
+export type CarPaintId =
+  | 'scarlet'
+  | 'cobalt'
+  | 'amber'
+  | 'emerald'
+  | 'pearl'
+  | 'obsidian';
+
+export interface CarPaintPreset {
+  id: CarPaintId;
+  label: string;
+  hex: number;
+  css: string;
+  roughness: number;
+  metalness: number;
+  clearcoat: number;
+}
+
+export const CAR_PAINT_PRESETS: readonly CarPaintPreset[] = [
+  {
+    id: 'scarlet',
+    label: 'Scarlet GT',
+    hex: 0xdc1b1b,
+    css: '#dc1b1b',
+    roughness: 0.14,
+    metalness: 0.42,
+    clearcoat: 1.0,
+  },
+  {
+    id: 'cobalt',
+    label: 'Electric Cobalt',
+    hex: 0x1d4ed8,
+    css: '#1d4ed8',
+    roughness: 0.14,
+    metalness: 0.52,
+    clearcoat: 1.0,
+  },
+  {
+    id: 'amber',
+    label: 'Apex Amber',
+    hex: 0xea8000,
+    css: '#ea8000',
+    roughness: 0.16,
+    metalness: 0.46,
+    clearcoat: 1.0,
+  },
+  {
+    id: 'emerald',
+    label: 'Venom Emerald',
+    hex: 0x059669,
+    css: '#059669',
+    roughness: 0.15,
+    metalness: 0.48,
+    clearcoat: 1.0,
+  },
+  {
+    id: 'pearl',
+    label: 'Pearl White',
+    hex: 0xe2e8f0,
+    css: '#e2e8f0',
+    roughness: 0.12,
+    metalness: 0.25,
+    clearcoat: 1.0,
+  },
+  {
+    id: 'obsidian',
+    label: 'Stealth Obsidian',
+    hex: 0x1f2937,
+    css: '#1f2937',
+    roughness: 0.34,
+    metalness: 0.55,
+    clearcoat: 0.55,
+  },
+];
+
+export function getCarPaintPreset(id: CarPaintId): CarPaintPreset {
+  return CAR_PAINT_PRESETS.find((p) => p.id === id) ?? CAR_PAINT_PRESETS[0];
+}
+
+function isValidCarPaintId(val: unknown): val is CarPaintId {
+  return (
+    val === 'scarlet' ||
+    val === 'cobalt' ||
+    val === 'amber' ||
+    val === 'emerald' ||
+    val === 'pearl' ||
+    val === 'obsidian'
+  );
+}
+
+function isValidWeatherMode(val: unknown): val is WeatherMode {
+  return (
+    val === 'auto' ||
+    val === 'clear' ||
+    val === 'rain' ||
+    val === 'fog' ||
+    val === 'sunset'
+  );
+}
 
 export type BindableAction =
   | 'forward'
@@ -21,6 +124,9 @@ export interface GameSettings {
   sfxVolume: number;
   reduceMotion: boolean;
   quality: QualityPreset;
+  trackId: TrackId;
+  weatherMode: WeatherMode;
+  carPaint: CarPaintId;
 }
 
 export const DEFAULT_KEYBINDINGS: KeyBindings = {
@@ -57,6 +163,9 @@ export function getDefaultSettings(defaultQuality: QualityPreset = 'high'): Game
     sfxVolume: 0.9,
     reduceMotion: detectReduceMotionPreference(),
     quality: defaultQuality,
+    trackId: 'canyon',
+    weatherMode: 'auto',
+    carPaint: 'scarlet',
   };
 }
 
@@ -98,6 +207,11 @@ export function loadSettings(defaultQuality: QualityPreset = 'high'): GameSettin
       reduceMotion:
         typeof parsed.reduceMotion === 'boolean' ? parsed.reduceMotion : defaults.reduceMotion,
       quality,
+      trackId: isValidTrackId(parsed.trackId) ? parsed.trackId : defaults.trackId,
+      weatherMode: isValidWeatherMode(parsed.weatherMode)
+        ? parsed.weatherMode
+        : defaults.weatherMode,
+      carPaint: isValidCarPaintId(parsed.carPaint) ? parsed.carPaint : defaults.carPaint,
     };
   } catch {
     return defaults;

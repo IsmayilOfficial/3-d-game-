@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import { GhostRig, PlayerRig } from './models';
 import { CharacterController } from './physics';
-import { BestLapGhostData, GamePhase, GhostFrame } from './types';
+import { getGhostStorageKey, getTrackDefinition } from './tracks';
+import {
+  BestLapGhostData,
+  GamePhase,
+  GhostFrame,
+  SectorSplitRecord,
+  TrackId,
+} from './types';
 
-const GHOST_STORAGE_KEY = 'apex_strider_best_lap_ghost';
 const SAMPLE_INTERVAL = 0.05;
 const MAX_LAP_FRAMES = 12000;
 const MAX_RUN_FRAMES = 24000;
@@ -69,7 +75,11 @@ export class GhostManager {
   public bestRunLapFrames: GhostFrame[] = [];
   public bestLapGhost: BestLapGhostData | null = null;
   public ghostEnabled = true;
+  public currentLapSplits: SectorSplitRecord[] = [];
+  public bestRunLapSplits: SectorSplitRecord[] = [];
 
+  private trackId: TrackId = 'canyon';
+  private currentLapSplitTimes: number[] = [];
   private currentLapFrames: GhostFrame[] = [];
   private fullRunFrames: GhostFrame[] = [];
   private recordAccumulator = 0;
@@ -78,23 +88,36 @@ export class GhostManager {
   private playbackCursor = 0;
   private readonly ghostRig: GhostRig;
 
-  constructor(ghostRig: GhostRig) {
+  constructor(ghostRig: GhostRig, trackId: TrackId = 'canyon') {
     this.ghostRig = ghostRig;
-    this.bestLapGhost = this.loadBestLapGhost();
+    this.trackId = trackId;
+    this.bestLapGhost = this.loadBestLapGhost(trackId);
+  }
+
+  public setTrack(trackId: TrackId): void {
+    this.trackId = trackId;
+    this.bestLapGhost = this.loadBestLapGhost(trackId);
+    this.resetRun();
   }
 
   public resetRun(): void {
     this.bestRunLapTime = null;
     this.lastCompletedLapTime = null;
     this.bestRunLapFrames = [];
+    this.bestRunLapSplits = [];
+    this.currentLapSplits = [];
+    this.currentLapSplitTimes = [];
     this.fullRunFrames = [];
     this.runRecordAccumulator = 0;
     this.runElapsedTime = 0;
+    this.hide();
   }
 
   public resetLap(controller: CharacterController, playerRig: PlayerRig): void {
     this.lapElapsedTime = 0;
     this.currentLapFrames = [];
+    this.currentLapSplits = [];
+    this.currentLapSplitTimes = [];
     this.recordAccumulator = 0;
     this.playbackCursor = 0;
     this.recordSample(controller, playerRig, true);
@@ -104,6 +127,56 @@ export class GhostManager {
       // Record immediate post-lap-reset spawn frame so full-run replay snaps cleanly to start plaza
       this.fullRunFrames.push(captureFrame(this.runElapsedTime, controller, playerRig));
     }
+  }
+
+  public recordGateSplit(gateIndex: number, sectorName: string): SectorSplitRecord {
+    const time = this.lapElapsedTime;
+    const referenceSplits = this.getReferenceSplitTimes();
+    const refTime =
+      referenceSplits && Number.isFinite(referenceSplits[gateIndex])
+        ? referenceSplits[gateIndex]
+        : null;
+    const delta = refTime !== null ? time - refTime : null;
+
+    this.currentLapSplitTimes[gateIndex] = time;
+    const record: SectorSplitRecord = {
+      gateIndex,
+      sectorName,
+      time,
+      delta,
+    };
+    this.currentLapSplits = [...this.currentLapSplits.filter((s) => s.gateIndex !== gateIndex), record].sort(
+      (a, b) => a.gateIndex - b.gateIndex,
+    );
+    return record;
+  }
+
+  public getReferenceSplitTimes(): number[] | null {
+    if (!this.bestLapGhost) return null;
+    if (
+      Array.isArray(this.bestLapGhost.splitTimes) &&
+      this.bestLapGhost.splitTimes.length > 0
+    ) {
+      return this.bestLapGhost.splitTimes;
+    }
+    return this.deriveSplitsFromFrames(this.bestLapGhost.frames);
+  }
+
+  private deriveSplitsFromFrames(frames: readonly GhostFrame[]): number[] | null {
+    if (frames.length < 2) return null;
+    const gates = getTrackDefinition(this.trackId).gates;
+    const derived: number[] = [];
+    let nextGate = 0;
+    for (let i = 0; i < frames.length && nextGate < gates.length; i++) {
+      const f = frames[i];
+      const g = gates[nextGate];
+      const dist = Math.hypot(f.x - g.x, f.z - g.z);
+      if (dist <= g.radius + 1.2 && Math.abs(f.y - g.y) <= 5.0) {
+        derived[nextGate] = f.t;
+        nextGate++;
+      }
+    }
+    return derived.length > 0 ? derived : null;
   }
 
   public toggle(): boolean {
@@ -171,6 +244,7 @@ export class GhostManager {
     if (this.bestRunLapTime === null || this.lapElapsedTime < this.bestRunLapTime) {
       this.bestRunLapTime = this.lapElapsedTime;
       this.bestRunLapFrames = this.currentLapFrames.slice();
+      this.bestRunLapSplits = this.currentLapSplits.slice();
     }
     if (
       this.currentLapFrames.length >= 2 &&
@@ -179,8 +253,9 @@ export class GhostManager {
       this.bestLapGhost = {
         lapTime: this.lapElapsedTime,
         frames: this.currentLapFrames.slice(),
+        splitTimes: this.currentLapSplitTimes.slice(),
       };
-      this.saveBestLapGhost(this.bestLapGhost);
+      this.saveBestLapGhost(this.bestLapGhost, this.trackId);
     }
   }
 
@@ -349,12 +424,16 @@ export class GhostManager {
     return [];
   }
 
-  private loadBestLapGhost(): BestLapGhostData | null {
+  private loadBestLapGhost(trackId: TrackId): BestLapGhostData | null {
     try {
       if (typeof localStorage === 'undefined') return null;
-      const raw = localStorage.getItem(GHOST_STORAGE_KEY);
+      const raw = localStorage.getItem(getGhostStorageKey(trackId));
       if (!raw) return null;
-      const parsed = JSON.parse(raw) as { lapTime?: unknown; frames?: unknown };
+      const parsed = JSON.parse(raw) as {
+        lapTime?: unknown;
+        frames?: unknown;
+        splitTimes?: unknown;
+      };
       if (
         typeof parsed.lapTime !== 'number' ||
         !Number.isFinite(parsed.lapTime) ||
@@ -380,18 +459,26 @@ export class GhostManager {
           wheelSpin: Number(tuple[8]) || 0,
         });
       }
-      return frames.length >= 2 ? { lapTime: parsed.lapTime, frames } : null;
+      const splitTimes = Array.isArray(parsed.splitTimes)
+        ? parsed.splitTimes
+            .map((v) => Number(v))
+            .filter((v) => Number.isFinite(v) && v >= 0)
+        : undefined;
+      return frames.length >= 2 ? { lapTime: parsed.lapTime, frames, splitTimes } : null;
     } catch {
       return null;
     }
   }
 
-  private saveBestLapGhost(data: BestLapGhostData): void {
+  private saveBestLapGhost(data: BestLapGhostData, trackId: TrackId): void {
     try {
       if (typeof localStorage === 'undefined') return;
       const round3 = (n: number) => Math.round(n * 1000) / 1000;
       const compact = {
         lapTime: round3(data.lapTime),
+        splitTimes: Array.isArray(data.splitTimes)
+          ? data.splitTimes.map((v) => (Number.isFinite(v) ? round3(v) : 0))
+          : undefined,
         frames: data.frames.map((f) => [
           round3(f.t),
           round3(f.x),
@@ -404,7 +491,7 @@ export class GhostManager {
           round3(f.wheelSpin),
         ]),
       };
-      localStorage.setItem(GHOST_STORAGE_KEY, JSON.stringify(compact));
+      localStorage.setItem(getGhostStorageKey(trackId), JSON.stringify(compact));
     } catch {
       // Ignore storage quota or serialization errors
     }

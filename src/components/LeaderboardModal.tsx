@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { CloudFog, CloudRain, RefreshCw, Sun, Trophy, X } from 'lucide-react';
-import { GhostFrame, LeaderboardEntry, WeatherType } from '../game/types';
+import { CloudFog, CloudRain, RefreshCw, Sun, Sunset, Trophy, X } from 'lucide-react';
+import { GhostFrame, LeaderboardEntry, TrackId, WeatherType } from '../game/types';
 import { fetchGlobalLeaderboard, submitLapResult } from '../services/leaderboardApi';
 
 interface LeaderboardModalProps {
@@ -9,6 +9,7 @@ interface LeaderboardModalProps {
   submittableLapTime: number | null;
   ghostFrames?: GhostFrame[];
   weather: WeatherType;
+  trackId?: TrackId;
   bestCombo: number;
   score: number;
   onSubmitted?: (lapTime: number) => void;
@@ -43,6 +44,14 @@ function WeatherCell({ weather }: { weather: WeatherType }) {
       </span>
     );
   }
+  if (weather === 'sunset') {
+    return (
+      <span className="inline-flex items-center gap-1 text-orange-300">
+        <Sunset className="h-3.5 w-3.5" />
+        <span>Sunset</span>
+      </span>
+    );
+  }
   return (
     <span className="inline-flex items-center gap-1 text-amber-300">
       <Sun className="h-3.5 w-3.5" />
@@ -57,6 +66,7 @@ export function LeaderboardModal({
   submittableLapTime,
   ghostFrames,
   weather,
+  trackId,
   bestCombo,
   score,
   onSubmitted,
@@ -128,6 +138,7 @@ export function LeaderboardModal({
         playerName: trimmed,
         lapTime: submittableLapTime,
         weather,
+        trackId,
         bestCombo,
         score,
         ghostFrames,

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  Aperture,
   ArrowLeft,
+  Award,
   Camera,
   CloudFog,
   CloudRain,
@@ -8,13 +10,16 @@ import {
   Eye,
   EyeOff,
   Film,
+  Flag,
   Gauge,
   Ghost,
+  Palette,
   Pause,
   Play,
   RotateCcw,
   Settings,
   Sun,
+  Sunset,
   Trophy,
   Volume2,
   VolumeX,
@@ -27,12 +32,24 @@ import { Speedometer } from './components/Speedometer';
 import { StriderGameEngine } from './game/engine';
 import { HudEmitter } from './game/hudEmitter';
 import {
+  CAR_PAINT_PRESETS,
+  CarPaintId,
   formatKeyCodeLabel,
   GameSettings,
+  getCarPaintPreset,
   loadSettings,
   saveSettings,
 } from './game/settings';
-import { ReplayCameraPreset } from './game/types';
+import { TRACK_DEFINITIONS, TRACK_ORDER } from './game/tracks';
+import { MedalTier, ReplayCameraPreset, TrackId, WeatherMode } from './game/types';
+
+const WEATHER_MODE_OPTIONS: ReadonlyArray<{ id: WeatherMode; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'clear', label: 'Clear' },
+  { id: 'rain', label: 'Rain' },
+  { id: 'fog', label: 'Fog' },
+  { id: 'sunset', label: 'Sunset' },
+];
 
 function formatTime(seconds: number): string {
   const totalCs = Math.max(0, Math.round(seconds * 100));
@@ -42,6 +59,44 @@ function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(
     hundredths,
   ).padStart(2, '0')}`;
+}
+
+function formatDelta(delta: number): string {
+  const sign = delta > 0.004 ? '+' : delta < -0.004 ? '-' : '';
+  return `${sign}${Math.abs(delta).toFixed(2)}s`;
+}
+
+function getMedalMeta(tier: MedalTier): {
+  label: string;
+  badgeClass: string;
+  iconClass: string;
+} {
+  if (tier === 'gold') {
+    return {
+      label: 'GOLD',
+      badgeClass: 'border-amber-400/80 bg-amber-500/20 text-amber-300',
+      iconClass: 'text-amber-300',
+    };
+  }
+  if (tier === 'silver') {
+    return {
+      label: 'SILVER',
+      badgeClass: 'border-slate-300/75 bg-slate-200/15 text-slate-100',
+      iconClass: 'text-slate-200',
+    };
+  }
+  if (tier === 'bronze') {
+    return {
+      label: 'BRONZE',
+      badgeClass: 'border-orange-500/75 bg-orange-500/20 text-orange-300',
+      iconClass: 'text-orange-300',
+    };
+  }
+  return {
+    label: 'NO MEDAL',
+    badgeClass: 'border-slate-700 bg-slate-900/90 text-slate-400',
+    iconClass: 'text-slate-500',
+  };
 }
 
 export default function App() {
@@ -104,6 +159,30 @@ export default function App() {
       saveSettings(next);
     }
   };
+
+  const handleSelectTrack = (trackId: TrackId) => {
+    setSettings((prev) => ({ ...prev, trackId }));
+    setLastSubmittedLap(null);
+    engineRef.current?.setTrack(trackId);
+  };
+
+  const handleSelectWeatherMode = (weatherMode: WeatherMode) => {
+    setSettings((prev) => ({ ...prev, weatherMode }));
+    engineRef.current?.setWeatherMode(weatherMode);
+  };
+
+  const handleSelectCarPaint = (carPaint: CarPaintId) => {
+    setSettings((prev) => ({ ...prev, carPaint }));
+    engineRef.current?.setCarPaint(carPaint);
+  };
+
+  const activePaintPreset = getCarPaintPreset(settings.carPaint);
+  const bestMedalMeta = getMedalMeta(hud.bestMedal);
+  const earnedMedalMeta = getMedalMeta(
+    hud.lastLapMedal !== 'none' ? hud.lastLapMedal : hud.bestMedal,
+  );
+  const splitBreakdown =
+    hud.bestRunLapSplits.length > 0 ? hud.bestRunLapSplits : hud.currentLapSplits;
 
   const sprintKeyLabel = formatKeyCodeLabel(settings.keybindings.sprint);
   const dashKeyLabel = formatKeyCodeLabel(settings.keybindings.dash);
@@ -213,7 +292,7 @@ export default function App() {
                 fontSize="16"
                 letterSpacing="4.5"
               >
-                CANYON SKYWAY TRIALS · 3D
+                {staticHud.trackName.toUpperCase()} · 3D
               </text>
             </svg>
 
@@ -244,8 +323,125 @@ export default function App() {
               </button>
             </div>
 
-            {(hud.bestTime !== null || hud.bestLapTime !== null) && (
+            {/* Pre-Race Setup Strip: Circuit, Weather & Paint */}
+            <div
+              data-testid="pre-race-setup"
+              className="pointer-events-auto flex w-full max-w-lg flex-col gap-3 rounded-2xl border border-slate-700/80 bg-slate-950/90 p-3.5 shadow-xl"
+            >
+              {/* Circuit Picker */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">
+                  <span className="flex items-center gap-1.5">
+                    <Flag className="h-3 w-3 text-amber-400" />
+                    Circuit
+                  </span>
+                  <span className="text-slate-300 tabular-nums">
+                    G {staticHud.medalTargets.gold.toFixed(1)}s · S{' '}
+                    {staticHud.medalTargets.silver.toFixed(1)}s · B{' '}
+                    {staticHud.medalTargets.bronze.toFixed(1)}s
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {TRACK_ORDER.map((id) => {
+                    const def = TRACK_DEFINITIONS[id];
+                    const active = hud.trackId === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => handleSelectTrack(id)}
+                        aria-pressed={active}
+                        className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors ${
+                          active
+                            ? 'border-amber-400 bg-amber-500/15 text-white'
+                            : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-sky-400/70'
+                        }`}
+                      >
+                        <span className="text-xs font-extrabold tracking-wide uppercase">
+                          {def.name}
+                        </span>
+                        <span className="mt-0.5 text-[10px] font-medium text-slate-400">
+                          {def.tagline}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-[1.25fr_1fr]">
+                {/* Weather & Lighting Selector */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">
+                    <Sunset className="h-3 w-3 text-orange-400" />
+                    Weather &amp; Lighting
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {WEATHER_MODE_OPTIONS.map((opt) => {
+                      const active = hud.weatherMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectWeatherMode(opt.id)}
+                          aria-pressed={active}
+                          className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold tracking-wide uppercase transition-colors ${
+                            active
+                              ? 'border-amber-400 bg-amber-500 text-slate-950'
+                              : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-sky-400'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Car Paint Swatches */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">
+                    <span className="flex items-center gap-1.5">
+                      <Palette className="h-3 w-3 text-sky-300" />
+                      Paint
+                    </span>
+                    <span className="text-slate-200">{activePaintPreset.label}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {CAR_PAINT_PRESETS.map((preset) => {
+                      const active = settings.carPaint === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => handleSelectCarPaint(preset.id)}
+                          aria-label={`Paint: ${preset.label}`}
+                          aria-pressed={active}
+                          title={preset.label}
+                          className={`h-6 w-6 rounded-full border-2 transition-transform hover:scale-110 ${
+                            active
+                              ? 'scale-110 border-amber-400 ring-2 ring-amber-400/50'
+                              : 'border-slate-600 hover:border-slate-300'
+                          }`}
+                          style={{ backgroundColor: preset.css }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {(hud.bestTime !== null || hud.bestLapTime !== null || hud.bestMedal !== 'none') && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-700/70 bg-slate-950/88 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-amber-300 tabular-nums">
+                {hud.bestMedal !== 'none' && (
+                  <span
+                    className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-extrabold ${bestMedalMeta.badgeClass}`}
+                  >
+                    <Award className={`h-3 w-3 ${bestMedalMeta.iconClass}`} />
+                    {bestMedalMeta.label}
+                  </span>
+                )}
                 {hud.bestTime !== null && <span>BEST SUMMIT TIME: {formatTime(hud.bestTime)}</span>}
                 {hud.bestTime !== null && hud.bestLapTime !== null && (
                   <span className="text-slate-600" aria-hidden="true">·</span>
@@ -311,7 +507,9 @@ export default function App() {
                       ? 'border-sky-400/50 bg-slate-950/88 text-sky-300'
                       : hud.weather === 'fog'
                         ? 'border-slate-400/50 bg-slate-950/88 text-slate-200'
-                        : 'border-slate-800/80 bg-slate-950/82 text-slate-300'
+                        : hud.weather === 'sunset'
+                          ? 'border-orange-400/60 bg-slate-950/88 text-orange-300'
+                          : 'border-slate-800/80 bg-slate-950/82 text-slate-300'
                   }`}
                 >
                   {hud.weather === 'rain' ? (
@@ -324,12 +522,35 @@ export default function App() {
                       <CloudFog className="h-3.5 w-3.5 text-slate-200" />
                       <span>CANYON FOG · DAMP GRIP</span>
                     </>
+                  ) : hud.weather === 'sunset' ? (
+                    <>
+                      <Sunset className="h-3.5 w-3.5 text-orange-300" />
+                      <span>GOLDEN SUNSET · HIGH GRIP</span>
+                    </>
                   ) : (
                     <>
                       <Sun className="h-3.5 w-3.5 text-amber-300" />
                       <span>CLEAR SKY</span>
                     </>
                   )}
+                </div>
+                <div
+                  className={`flex w-fit items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold tracking-wider uppercase tabular-nums ${
+                    hud.bestMedal !== 'none'
+                      ? bestMedalMeta.badgeClass
+                      : 'border-slate-800/80 bg-slate-950/82 text-amber-300'
+                  }`}
+                >
+                  <Award
+                    className={`h-3.5 w-3.5 ${
+                      hud.bestMedal !== 'none' ? bestMedalMeta.iconClass : 'text-amber-400'
+                    }`}
+                  />
+                  <span>
+                    {hud.bestMedal === 'none'
+                      ? `GOLD ${staticHud.medalTargets.gold.toFixed(1)}S`
+                      : `PB ${bestMedalMeta.label}`}
+                  </span>
                 </div>
                 {hud.bestLapTime !== null && (
                   <div className="w-fit rounded-lg border border-slate-800/80 bg-slate-950/82 px-3 py-1 text-[11px] font-bold tracking-wider text-sky-300 tabular-nums uppercase">
@@ -383,9 +604,24 @@ export default function App() {
                     <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                       Time
                     </span>
-                    <span className="text-base font-extrabold text-slate-100">
-                      {formatTime(hud.elapsedTime)}
-                    </span>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-base font-extrabold text-slate-100">
+                        {formatTime(hud.elapsedTime)}
+                      </span>
+                      {hud.lastSplitDelta !== null && (
+                        <span
+                          className={`text-[11px] font-extrabold tabular-nums ${
+                            hud.lastSplitDelta < -0.004
+                              ? 'text-emerald-400'
+                              : hud.lastSplitDelta > 0.004
+                                ? 'text-rose-400'
+                                : 'text-sky-300'
+                          }`}
+                        >
+                          {formatDelta(hud.lastSplitDelta)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="h-6 w-px bg-slate-800" />
                   <div className="flex flex-col items-end">
@@ -470,6 +706,38 @@ export default function App() {
               <Minimap staticData={staticHud} minimap={hud.minimap} />
             </div>
           </div>
+
+          {/* Live Sector Split Delta Popup */}
+          {hud.phase === 'playing' && hud.splitBanner && (
+            <div
+              data-testid="split-delta-banner"
+              className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2"
+            >
+              <div
+                className={`flex items-center gap-3 rounded-xl border px-4 py-2 shadow-xl tabular-nums ${
+                  hud.splitBanner.delta === null
+                    ? 'border-sky-400/70 bg-slate-950/92 text-sky-200'
+                    : hud.splitBanner.delta < -0.004
+                      ? 'border-emerald-400/80 bg-slate-950/92 text-emerald-300'
+                      : hud.splitBanner.delta > 0.004
+                        ? 'border-rose-400/80 bg-slate-950/92 text-rose-300'
+                        : 'border-sky-400/70 bg-slate-950/92 text-sky-200'
+                }`}
+              >
+                <span className="text-[11px] font-extrabold tracking-widest text-slate-300 uppercase">
+                  GATE {hud.splitBanner.gateIndex}
+                </span>
+                <span className="text-sm font-black text-white">
+                  {formatTime(hud.splitBanner.time)}
+                </span>
+                <span className="text-sm font-black">
+                  {hud.splitBanner.delta === null
+                    ? 'SPLIT SET'
+                    : formatDelta(hud.splitBanner.delta)}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Centered 3-2-1-GO Start Sequence Overlay */}
           {(hud.phase === 'countdown' || hud.goBannerActive) && (
@@ -597,6 +865,63 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {(hud.phase === 'victory' || hud.phase === 'gameover') && (
+              <div className="mb-4 flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/90 px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Award className={`h-5 w-5 ${earnedMedalMeta.iconClass}`} />
+                  <div className="flex flex-col">
+                    <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                      {staticHud.trackName} Medal
+                    </span>
+                    <span className="text-sm font-black tracking-wide text-white">
+                      {hud.lastLapMedal !== 'none'
+                        ? earnedMedalMeta.label
+                        : hud.bestMedal !== 'none'
+                          ? `PB ${bestMedalMeta.label}`
+                          : 'NO MEDAL YET'}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-right text-[10px] font-bold tracking-wide text-slate-400 tabular-nums uppercase">
+                  <div>G {staticHud.medalTargets.gold.toFixed(1)}s</div>
+                  <div>S {staticHud.medalTargets.silver.toFixed(1)}s · B {staticHud.medalTargets.bronze.toFixed(1)}s</div>
+                </div>
+              </div>
+            )}
+
+            {(hud.phase === 'victory' || hud.phase === 'gameover') && splitBreakdown.length > 0 && (
+              <div className="mb-4 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+                <div className="mb-2 flex items-center justify-between text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">
+                  <span>Sector Splits</span>
+                  <span>vs. PB Ghost</span>
+                </div>
+                <div className="grid max-h-28 grid-cols-2 gap-1.5 overflow-y-auto tabular-nums">
+                  {splitBreakdown.map((sp) => (
+                    <div
+                      key={sp.gateIndex}
+                      className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/85 px-2.5 py-1 text-[11px]"
+                    >
+                      <span className="font-bold text-slate-400">G{sp.gateIndex}</span>
+                      <span className="font-extrabold text-slate-100">{sp.time.toFixed(2)}s</span>
+                      <span
+                        className={`min-w-[44px] text-right font-extrabold ${
+                          sp.delta === null
+                            ? 'text-slate-500'
+                            : sp.delta < -0.004
+                              ? 'text-emerald-400'
+                              : sp.delta > 0.004
+                                ? 'text-rose-400'
+                                : 'text-sky-300'
+                        }`}
+                      >
+                        {sp.delta === null ? '—' : formatDelta(sp.delta)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {(hud.bestTime !== null || hud.bestLapTime !== null) && (
               <div className="mb-5 flex flex-col gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-center text-xs font-bold tracking-wide text-amber-300 tabular-nums">
@@ -882,26 +1207,87 @@ export default function App() {
 
       {/* PHOTO MODE SHUTTER BAR (HUD hidden; canvas.toDataURL captures pure 3D WebGL frame) */}
       {!initError && hud.phase === 'replay' && hud.replayPhotoMode && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
-          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-3 py-2 shadow-xl">
+        <div
+          data-testid="photo-mode-bar"
+          className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4"
+        >
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-3 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3.5 py-2 shadow-xl">
+            <label className="flex items-center gap-2 text-[11px] font-bold tracking-wider text-slate-300 uppercase">
+              <span>FOV</span>
+              <input
+                type="range"
+                min={28}
+                max={105}
+                step={1}
+                value={hud.photoFov}
+                onChange={(e) => engineRef.current?.setPhotoFov(Number(e.target.value))}
+                aria-label="Camera Field of View"
+                className="h-1.5 w-24 cursor-pointer accent-sky-400"
+              />
+              <span className="w-9 text-right font-extrabold text-sky-300 tabular-nums">
+                {hud.photoFov}°
+              </span>
+            </label>
+
+            <span className="hidden h-5 w-px bg-slate-700 sm:block" aria-hidden="true" />
+
+            <label className="flex items-center gap-2 text-[11px] font-bold tracking-wider text-slate-300 uppercase">
+              <span>Depth of Field</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={hud.photoDof}
+                onChange={(e) => engineRef.current?.setPhotoDof(Number(e.target.value))}
+                aria-label="Depth of Field"
+                className="h-1.5 w-24 cursor-pointer accent-amber-400"
+              />
+              <span className="w-9 text-right font-extrabold text-amber-300 tabular-nums">
+                {hud.photoDof <= 0.001 ? 'OFF' : `${Math.round(hud.photoDof * 100)}%`}
+              </span>
+            </label>
+
+            <span className="hidden h-5 w-px bg-slate-700 sm:block" aria-hidden="true" />
+
             <button
               type="button"
-              onClick={() => engineRef.current?.captureScreenshot()}
-              aria-label="Capture screenshot"
-              className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-extrabold tracking-wide text-slate-950 hover:bg-amber-400"
+              onClick={() => engineRef.current?.togglePhotoVignette()}
+              aria-pressed={hud.photoVignette}
+              aria-label="Toggle Vignette"
+              title="Toggle cinematic corner vignette"
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold tracking-wide uppercase transition-colors ${
+                hud.photoVignette
+                  ? 'border-amber-400 bg-amber-500 text-slate-950'
+                  : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-amber-300'
+              }`}
             >
-              <Download className="h-3.5 w-3.5" />
-              CAPTURE SCREENSHOT
+              <Aperture className="h-3.5 w-3.5" />
+              <span>VIGNETTE</span>
             </button>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.exitPhotoMode()}
-              aria-label="Exit Photo Mode"
-              className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400 hover:text-sky-300"
-            >
-              <X className="h-3.5 w-3.5" />
-              EXIT
-            </button>
+
+            <span className="hidden h-5 w-px bg-slate-700 sm:block" aria-hidden="true" />
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.captureScreenshot()}
+                aria-label="Capture screenshot"
+                className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-extrabold tracking-wide text-slate-950 hover:bg-amber-400"
+              >
+                <Download className="h-3.5 w-3.5" />
+                CAPTURE SCREENSHOT
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.exitPhotoMode()}
+                aria-label="Exit Photo Mode"
+                className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400 hover:text-sky-300"
+              >
+                <X className="h-3.5 w-3.5" />
+                EXIT
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -914,6 +1300,7 @@ export default function App() {
         weather={hud.weather}
         bestCombo={hud.bestCombo}
         score={hud.score}
+        trackId={hud.trackId}
         onSubmitted={(lapTime) => setLastSubmittedLap(lapTime)}
       />
 

@@ -3,6 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { createReplayCarSample, GhostManager } from '../../src/game/ghost';
 import { CharacterController, CharacterInput } from '../../src/game/physics';
 import { ScoringManager } from '../../src/game/scoring';
+import {
+  computeMedalTier,
+  getBestTimeKey,
+  getGhostStorageKey,
+  isValidTrackId,
+} from '../../src/game/tracks';
 import { AabbCollider, GhostFrame, RampCollider } from '../../src/game/types';
 
 function makeInput(overrides: Partial<CharacterInput> = {}): CharacterInput {
@@ -227,5 +233,31 @@ describe('GhostManager replay sampling', () => {
     GhostManager.sampleFrameAt(frames, 0.54, sample, 0);
     expect(sample.z).toBe(-20);
     expect(sample.speed).toBe(0);
+  });
+});
+
+describe('Track definitions & medal tiers', () => {
+  it('validates track IDs and preserves legacy storage keys for canyon', () => {
+    expect(isValidTrackId('canyon')).toBe(true);
+    expect(isValidTrackId('obsidian_ridge')).toBe(true);
+    expect(isValidTrackId('unknown')).toBe(false);
+
+    expect(getBestTimeKey('canyon')).toBe('apex_strider_best_time');
+    expect(getGhostStorageKey('canyon')).toBe('apex_strider_best_lap_ghost');
+    expect(getBestTimeKey('obsidian_ridge')).toBe('apex_strider_obsidian_ridge_best_time');
+    expect(getGhostStorageKey('obsidian_ridge')).toBe('apex_strider_obsidian_ridge_best_lap_ghost');
+  });
+
+  it('computes Bronze, Silver, and Gold medal tiers per track', () => {
+    expect(computeMedalTier(null, 'canyon')).toBe('none');
+    expect(computeMedalTier(19.5, 'canyon')).toBe('gold');
+    expect(computeMedalTier(22.0, 'canyon')).toBe('silver');
+    expect(computeMedalTier(30.0, 'canyon')).toBe('bronze');
+    expect(computeMedalTier(40.0, 'canyon')).toBe('none');
+
+    expect(computeMedalTier(21.0, 'obsidian_ridge')).toBe('gold');
+    expect(computeMedalTier(26.5, 'obsidian_ridge')).toBe('silver');
+    expect(computeMedalTier(35.9, 'obsidian_ridge')).toBe('bronze');
+    expect(computeMedalTier(37.0, 'obsidian_ridge')).toBe('none');
   });
 });

@@ -11,7 +11,20 @@ export type GamePhase =
 
 export type ReplayCameraPreset = 'auto' | 'chase' | 'trackside' | 'helicopter' | 'hood';
 
-export type WeatherType = 'clear' | 'rain' | 'fog';
+export type TrackId = 'canyon' | 'obsidian_ridge';
+
+export type WeatherType = 'clear' | 'rain' | 'fog' | 'sunset';
+
+export type WeatherMode = 'auto' | WeatherType;
+
+export type MedalTier = 'none' | 'bronze' | 'silver' | 'gold';
+
+export interface SectorSplitRecord {
+  gateIndex: number;
+  sectorName: string;
+  time: number;
+  delta: number | null; // negative = faster than PB ghost, positive = slower
+}
 
 export interface LeaderboardEntry {
   id: string;
@@ -21,6 +34,7 @@ export interface LeaderboardEntry {
   bestCombo: number;
   score: number;
   recordedAt: string;
+  trackId?: TrackId;
 }
 
 export interface GhostFrame {
@@ -41,6 +55,7 @@ export interface SubmitLapPayload {
   weather: WeatherType;
   bestCombo: number;
   score: number;
+  trackId?: TrackId;
   ghostFrames?: GhostFrame[];
 }
 
@@ -60,6 +75,9 @@ export interface MinimapStaticCheckpoint {
 }
 
 export interface HudStaticData {
+  trackId: TrackId;
+  trackName: string;
+  medalTargets: { gold: number; silver: number; bronze: number };
   totalLaps: number;
   totalCheckpoints: number;
   totalOrbs: number;
@@ -79,16 +97,29 @@ export interface MinimapDynamicState {
 export interface BestLapGhostData {
   lapTime: number;
   frames: GhostFrame[];
+  splitTimes?: number[];
 }
 
 export interface HudSnapshot {
   phase: GamePhase;
+  trackId: TrackId;
+  weatherMode: WeatherMode;
   elapsedTime: number;
   bestTime: number | null;
   bestLapTime: number | null;
   bestRunLapTime: number | null;
   lastCompletedLapTime: number | null;
+  bestMedal: MedalTier;
+  lastLapMedal: MedalTier;
   currentLapTime: number;
+  splitBanner: {
+    gateIndex: number;
+    time: number;
+    delta: number | null;
+  } | null;
+  lastSplitDelta: number | null;
+  currentLapSplits: SectorSplitRecord[];
+  bestRunLapSplits: SectorSplitRecord[];
   speed: number;
   currentLap: number;
   circuitsCompleted: number;
@@ -117,6 +148,9 @@ export interface HudSnapshot {
   replaySpeed: number;
   replayCameraPreset: ReplayCameraPreset;
   replayPhotoMode: boolean;
+  photoDof: number;
+  photoFov: number;
+  photoVignette: boolean;
   minimap: MinimapDynamicState;
 }
 

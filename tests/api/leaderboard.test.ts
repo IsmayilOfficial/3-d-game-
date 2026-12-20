@@ -4,13 +4,14 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, JsonFileLeaderboardStore } from '../../server';
-import { GATE_CONFIGS } from '../../src/game/gates';
+import { GATE_CONFIGS, GateConfig } from '../../src/game/gates';
+import { OBSIDIAN_RIDGE_GATES } from '../../src/game/tracks';
 import { GhostFrame } from '../../src/game/types';
 
-function generateValidGhost(lapTime = 20.0): GhostFrame[] {
+function generateValidGhost(lapTime = 20.0, gates: readonly GateConfig[] = GATE_CONFIGS): GhostFrame[] {
   const waypoints: Array<{ x: number; y: number; z: number }> = [
     { x: 0, y: 0.25, z: 12 },
-    ...GATE_CONFIGS.map((g) => ({ x: g.x, y: g.y, z: g.z })),
+    ...gates.map((g) => ({ x: g.x, y: g.y, z: g.z })),
   ];
 
   // Compute segment lengths to interpolate at uniform parameter over [0, lapTime]
@@ -221,5 +222,25 @@ describe('POST /api/leaderboard security & ghost validation', () => {
       body: payload,
     });
     expect(sixth.status).toBe(429);
+  });
+
+  it('validates obsidian_ridge ghost frames and accepts sunset weather', async () => {
+    const res = await fetch(`${baseUrl}/api/leaderboard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        playerName: 'RIDGE RUNNER',
+        lapTime: 22.5,
+        weather: 'sunset',
+        trackId: 'obsidian_ridge',
+        bestCombo: 5,
+        score: 5400,
+        ghostFrames: generateValidGhost(22.5, OBSIDIAN_RIDGE_GATES),
+      }),
+    });
+    expect(res.status).toBe(201);
+    const data = (await res.json()) as { entry: { weather: string; trackId?: string } };
+    expect(data.entry.weather).toBe('sunset');
+    expect(data.entry.trackId).toBe('obsidian_ridge');
   });
 });

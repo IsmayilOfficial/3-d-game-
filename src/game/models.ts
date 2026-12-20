@@ -13,6 +13,7 @@ export interface PlayerRig {
   thrusterFlameR: THREE.Mesh;
   headlightMat: THREE.MeshStandardMaterial;
   taillightMat: THREE.MeshStandardMaterial;
+  paintMat: THREE.MeshPhysicalMaterial;
   contactShadow: THREE.Mesh;
 }
 
@@ -445,6 +446,7 @@ export function createPlayerModel(contactShadowMap: THREE.Texture): PlayerRig {
     thrusterFlameR,
     headlightMat,
     taillightMat,
+    paintMat,
     contactShadow,
   };
 }

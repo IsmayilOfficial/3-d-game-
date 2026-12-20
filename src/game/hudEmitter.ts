@@ -5,6 +5,9 @@ export type HudListener = () => void;
 const HUD_THROTTLE_INTERVAL = 1 / 15; // ~15 Hz React HUD update budget
 
 export const INITIAL_HUD_STATIC: HudStaticData = {
+  trackId: 'canyon',
+  trackName: 'Canyon Skyway',
+  medalTargets: { gold: 19.5, silver: 25.0, bronze: 34.0 },
   totalLaps: 3,
   totalCheckpoints: 7,
   totalOrbs: 18,
@@ -15,12 +18,20 @@ export const INITIAL_HUD_STATIC: HudStaticData = {
 
 export const INITIAL_HUD_SNAPSHOT: HudSnapshot = {
   phase: 'title',
+  trackId: 'canyon',
+  weatherMode: 'auto',
   elapsedTime: 0,
   bestTime: null,
   bestLapTime: null,
   bestRunLapTime: null,
   lastCompletedLapTime: null,
+  bestMedal: 'none',
+  lastLapMedal: 'none',
   currentLapTime: 0,
+  splitBanner: null,
+  lastSplitDelta: null,
+  currentLapSplits: [],
+  bestRunLapSplits: [],
   speed: 0,
   currentLap: 1,
   circuitsCompleted: 0,
@@ -49,6 +60,9 @@ export const INITIAL_HUD_SNAPSHOT: HudSnapshot = {
   replaySpeed: 1,
   replayCameraPreset: 'auto',
   replayPhotoMode: false,
+  photoDof: 0,
+  photoFov: 62,
+  photoVignette: false,
   minimap: {
     playerX: 0,
     playerZ: 12,

@@ -113,6 +113,7 @@ export class CameraRigController {
     qHeld: boolean,
     eHeld: boolean,
     photoMode = false,
+    photoFovOverride: number | null = null,
   ): void {
     if (qHeld) this.yaw += 1.9 * dt;
     if (eHeld) this.yaw -= 1.9 * dt;
@@ -267,6 +268,10 @@ export class CameraRigController {
       dampLambda = 12;
     }
 
+    if (photoMode && photoFovOverride !== null) {
+      targetFov = THREE.MathUtils.clamp(photoFovOverride, 25, 110);
+    }
+
     if (this.replayCutRequired) {
       this.camera.position.copy(_camTarget);
       this.camera.fov = targetFov;
@@ -292,7 +297,10 @@ export class CameraRigController {
         dt,
       );
       if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+        this.camera.fov =
+          photoMode && photoFovOverride !== null
+            ? targetFov
+            : THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
         this.camera.updateProjectionMatrix();
       }
     }

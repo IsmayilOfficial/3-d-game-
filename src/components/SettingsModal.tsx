@@ -1,12 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Gamepad2, RotateCcw, Settings, Volume2, X } from 'lucide-react';
+import { CloudFog, CloudRain, Gamepad2, Palette, RotateCcw, Settings, Sun, Sunset, Volume2, X } from 'lucide-react';
 import {
   BindableAction,
+  CAR_PAINT_PRESETS,
   formatKeyCodeLabel,
   GameSettings,
   getDefaultSettings,
   QualityPreset,
 } from '../game/settings';
+import { WeatherMode } from '../game/types';
+
+const WEATHER_OPTIONS: Array<{ id: WeatherMode; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'clear', label: 'Clear' },
+  { id: 'rain', label: 'Rain' },
+  { id: 'fog', label: 'Fog' },
+  { id: 'sunset', label: 'Sunset' },
+];
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -209,6 +219,78 @@ export function SettingsModal({ isOpen, onClose, settings, onChange }: SettingsM
                     >
                       {preset}
                     </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Weather & Car Paint */}
+          <section className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-slate-100 uppercase">
+                  <Sunset className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Weather &amp; Lighting</span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Cycle automatically during runs or lock a preferred sky and surface grip.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {WEATHER_OPTIONS.map((opt) => {
+                  const active = settings.weatherMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChange({ ...settings, weatherMode: opt.id })}
+                      aria-pressed={active}
+                      className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold uppercase transition-colors ${
+                        active
+                          ? 'border-amber-400 bg-amber-500 text-slate-950'
+                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-sky-400'
+                      }`}
+                    >
+                      {opt.id === 'clear' && <Sun className="h-3 w-3" />}
+                      {opt.id === 'rain' && <CloudRain className="h-3 w-3" />}
+                      {opt.id === 'fog' && <CloudFog className="h-3 w-3" />}
+                      {opt.id === 'sunset' && <Sunset className="h-3 w-3" />}
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-slate-100 uppercase">
+                  <Palette className="h-3.5 w-3.5 text-sky-300" />
+                  <span>Vehicle Paint</span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Select a clearcoat finish for the Muscle Sedan. Updates live on the circuit.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {CAR_PAINT_PRESETS.map((preset) => {
+                  const active = settings.carPaint === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onChange({ ...settings, carPaint: preset.id })}
+                      aria-label={`Paint: ${preset.label}`}
+                      aria-pressed={active}
+                      title={preset.label}
+                      className={`h-8 w-8 rounded-full border-2 transition-transform hover:scale-110 ${
+                        active
+                          ? 'scale-110 border-amber-400 ring-2 ring-amber-400/50'
+                          : 'border-slate-600 hover:border-slate-300'
+                      }`}
+                      style={{ backgroundColor: preset.css }}
+                    />
                   );
                 })}
               </div>

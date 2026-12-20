@@ -3,21 +3,21 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GATE_CONFIGS } from './src/game/gates';
-import { GhostFrame } from './src/game/types';
+import { getTrackDefinition, isValidTrackId } from './src/game/tracks';
+import { GhostFrame, TrackId, WeatherType } from './src/game/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-type WeatherCondition = 'clear' | 'rain' | 'fog';
 
 export interface StoredLeaderboardEntry {
   id: string;
   playerName: string;
   lapTime: number;
-  weather: WeatherCondition;
+  weather: WeatherType;
   bestCombo: number;
   score: number;
   recordedAt: string;
+  trackId?: TrackId;
 }
 
 export interface LeaderboardStore {
@@ -195,7 +195,9 @@ function segmentPassesGateXZ(
 export function validateGhostTelemetry(
   rawFrames: unknown,
   lapTime: number,
+  trackId: TrackId = 'canyon',
 ): GhostValidationResult {
+  const gates = getTrackDefinition(trackId).gates ?? GATE_CONFIGS;
   if (!Array.isArray(rawFrames) || rawFrames.length < 2) {
     return { valid: false, error: 'Lap telemetry ghost frames are required.' };
   }
@@ -249,8 +251,8 @@ export function validateGhostTelemetry(
 
   let nextCheckpoint = 0;
   const checkGateAt = (prev: GhostFrame, curr: GhostFrame) => {
-    while (nextCheckpoint < GATE_CONFIGS.length) {
-      const gate = GATE_CONFIGS[nextCheckpoint];
+    while (nextCheckpoint < gates.length) {
+      const gate = gates[nextCheckpoint];
       const avgY = (prev.y + curr.y) * 0.5;
       if (
         Math.abs(avgY - gate.y) <= 5.0 &&
@@ -300,10 +302,10 @@ export function validateGhostTelemetry(
     checkGateAt(prev, curr);
   }
 
-  if (nextCheckpoint < GATE_CONFIGS.length) {
+  if (nextCheckpoint < gates.length) {
     return {
       valid: false,
-      error: `Ghost telemetry missed checkpoint ${nextCheckpoint + 1} of ${GATE_CONFIGS.length} in sequence.`,
+      error: `Ghost telemetry missed checkpoint ${nextCheckpoint + 1} of ${gates.length} in sequence.`,
     };
   }
 
@@ -382,15 +384,20 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Express
       return;
     }
 
-    const ghostCheck = validateGhostTelemetry(body.ghostFrames, lapTimeNum);
+    const trackId: TrackId = isValidTrackId(body.trackId) ? body.trackId : 'canyon';
+
+    const ghostCheck = validateGhostTelemetry(body.ghostFrames, lapTimeNum, trackId);
     if (!ghostCheck.valid) {
       res.status(400).json({ error: ghostCheck.error || 'Invalid ghost telemetry.' });
       return;
     }
 
     const rawWeather = body.weather;
-    const weather: WeatherCondition =
-      rawWeather === 'rain' || rawWeather === 'fog' || rawWeather === 'clear'
+    const weather: WeatherType =
+      rawWeather === 'rain' ||
+      rawWeather === 'fog' ||
+      rawWeather === 'sunset' ||
+      rawWeather === 'clear'
         ? rawWeather
         : 'clear';
 
@@ -405,6 +412,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Express
       bestCombo,
       score,
       recordedAt: new Date().toISOString(),
+      trackId,
     };
 
     const sorted = sortEntries([...store.getAll(), newEntry]).slice(0, 50);

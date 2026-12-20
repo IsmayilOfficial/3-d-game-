@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SeededRng } from './rng';
-import { WeatherType } from './types';
+import { WeatherMode, WeatherType } from './types';
 
 interface WeatherPreset {
   skyColor: THREE.Color;
@@ -56,6 +56,19 @@ const PRESETS: Record<WeatherType, WeatherPreset> = {
     trackMetalness: 0.12,
     traction: 0.88,
   },
+  sunset: {
+    skyColor: new THREE.Color(0xf09261),
+    fogDensity: 0.0064,
+    sunIntensity: 2.65,
+    sunColor: new THREE.Color(0xffb46b),
+    hemiIntensity: 0.72,
+    hemiSky: new THREE.Color(0x9a8ec2),
+    hemiGround: new THREE.Color(0x7c3e2e),
+    rimIntensity: 0.85,
+    trackRoughness: 0.52,
+    trackMetalness: 0.18,
+    traction: 0.96,
+  },
 };
 
 const RAIN_COUNT = 750;
@@ -95,6 +108,7 @@ export interface WeatherTargets {
 export class WeatherSystem {
   private targets: WeatherTargets;
   private rng: SeededRng;
+  private weatherMode: WeatherMode = 'auto';
   private weather: WeatherType = 'clear';
   private phaseTimer = 9;
   private rainWeight = 0;
@@ -193,6 +207,17 @@ export class WeatherSystem {
     this.targets.scene.add(this.mistMesh);
   }
 
+  public setTrackMaterial(mat: THREE.MeshStandardMaterial): void {
+    this.targets.trackMaterial = mat;
+    const preset = PRESETS[this.weather];
+    mat.roughness = preset.trackRoughness;
+    mat.metalness = preset.trackMetalness;
+  }
+
+  public getParticleScaleInfo(): number {
+    return this.activeRainCount / RAIN_COUNT;
+  }
+
   public setParticleScale(scale: number): void {
     const clamped = THREE.MathUtils.clamp(scale, 0.25, 1.0);
     this.activeRainCount = Math.max(80, Math.round(RAIN_COUNT * clamped));
@@ -209,68 +234,88 @@ export class WeatherSystem {
     return this.currentTraction;
   }
 
+  public getWeatherMode(): WeatherMode {
+    return this.weatherMode;
+  }
+
+  public setWeatherMode(mode: WeatherMode, immediate = false): void {
+    this.weatherMode = mode;
+    if (mode !== 'auto') {
+      this.weather = mode;
+      if (immediate) {
+        this.applyImmediatePreset(mode);
+      }
+    } else if (immediate) {
+      this.reset();
+    }
+  }
+
   public getRainWeight(): number {
     return this.rainWeight;
   }
 
-  public reset(): void {
-    this.weather = 'clear';
-    this.phaseTimer = 7.5 + this.rng.next() * 5.0;
-    this.rainWeight = 0;
-    this.fogWeight = 0;
-    this.currentTraction = 1.0;
+  private applyImmediatePreset(target: WeatherType): void {
+    const preset = PRESETS[target];
+    this.rainWeight = target === 'rain' ? 1 : 0;
+    this.fogWeight = target === 'fog' ? 1 : 0;
+    this.currentTraction = preset.traction;
 
-    const clear = PRESETS.clear;
-    this.curSkyColor.copy(clear.skyColor);
-    this.curSunColor.copy(clear.sunColor);
-    this.curHemiSky.copy(clear.hemiSky);
-    this.curHemiGround.copy(clear.hemiGround);
+    this.curSkyColor.copy(preset.skyColor);
+    this.curSunColor.copy(preset.sunColor);
+    this.curHemiSky.copy(preset.hemiSky);
+    this.curHemiGround.copy(preset.hemiGround);
 
     if (this.targets.scene.background instanceof THREE.Color) {
-      this.targets.scene.background.copy(clear.skyColor);
+      this.targets.scene.background.copy(preset.skyColor);
     }
     if (this.targets.scene.fog instanceof THREE.FogExp2) {
-      this.targets.scene.fog.color.copy(clear.skyColor);
-      this.targets.scene.fog.density = clear.fogDensity;
+      this.targets.scene.fog.color.copy(preset.skyColor);
+      this.targets.scene.fog.density = preset.fogDensity;
     }
 
-    this.targets.sunLight.intensity = clear.sunIntensity;
-    this.targets.sunLight.color.copy(clear.sunColor);
-    this.targets.hemiLight.intensity = clear.hemiIntensity;
-    this.targets.hemiLight.color.copy(clear.hemiSky);
-    this.targets.hemiLight.groundColor.copy(clear.hemiGround);
-    this.targets.rimLight.intensity = clear.rimIntensity;
-    this.targets.trackMaterial.roughness = clear.trackRoughness;
-    this.targets.trackMaterial.metalness = clear.trackMetalness;
+    this.targets.sunLight.intensity = preset.sunIntensity;
+    this.targets.sunLight.color.copy(preset.sunColor);
+    this.targets.hemiLight.intensity = preset.hemiIntensity;
+    this.targets.hemiLight.color.copy(preset.hemiSky);
+    this.targets.hemiLight.groundColor.copy(preset.hemiGround);
+    this.targets.rimLight.intensity = preset.rimIntensity;
+    this.targets.trackMaterial.roughness = preset.trackRoughness;
+    this.targets.trackMaterial.metalness = preset.trackMetalness;
 
-    this.rainMesh.visible = false;
-    this.rainMaterial.opacity = 0;
-    this.mistMesh.visible = false;
-    this.mistMaterial.opacity = 0;
+    this.rainMesh.visible = target === 'rain';
+    this.rainMaterial.opacity = target === 'rain' ? 0.46 : 0;
+    this.mistMesh.visible = target === 'fog';
+    this.mistMaterial.opacity = target === 'fog' ? 0.34 : 0;
+  }
+
+  public reset(): void {
+    this.weather = this.weatherMode === 'auto' ? 'clear' : this.weatherMode;
+    this.phaseTimer = 7.5 + this.rng.next() * 5.0;
+    this.applyImmediatePreset(this.weather);
   }
 
   private pickNextWeather(): WeatherType {
-    if (this.weather === 'clear') {
-      return this.rng.next() < 0.5 ? 'rain' : 'fog';
-    }
-    const roll = this.rng.next();
-    if (roll < 0.55) return 'clear';
-    return this.weather === 'rain' ? 'fog' : 'rain';
+    const all: WeatherType[] = ['clear', 'rain', 'fog', 'sunset'];
+    const options = all.filter((w) => w !== this.weather);
+    return options[Math.floor(this.rng.next() * options.length)] ?? 'clear';
   }
 
   public update(dt: number, focusPos: THREE.Vector3, isPlaying: boolean): boolean {
     let weatherChanged = false;
 
-    if (isPlaying) {
+    if (isPlaying && this.weatherMode === 'auto') {
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
         this.weather = this.pickNextWeather();
         this.phaseTimer =
-          this.weather === 'clear'
+          this.weather === 'clear' || this.weather === 'sunset'
             ? 12 + this.rng.next() * 6
             : 18 + this.rng.next() * 9;
         weatherChanged = true;
       }
+    } else if (this.weatherMode !== 'auto' && this.weather !== this.weatherMode) {
+      this.weather = this.weatherMode;
+      weatherChanged = true;
     }
 
     const preset = PRESETS[this.weather];

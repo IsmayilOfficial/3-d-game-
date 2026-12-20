@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GameAudio } from './audio';
 import { CameraRigController } from './camera';
+import { DofPostProcessor } from './dofPostProcess';
 import { createReplayCarSample, GhostManager, ReplayCarSample } from './ghost';
 import { HudEmitter } from './hudEmitter';
 import { InputManager } from './input';
@@ -16,9 +17,29 @@ import {
 } from './physics';
 import { SeededRng } from './rng';
 import { ScoringManager } from './scoring';
-import { GameSettings, loadSettings, saveSettings } from './settings';
+import {
+  CarPaintId,
+  GameSettings,
+  getCarPaintPreset,
+  loadSettings,
+  saveSettings,
+} from './settings';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
-import { GamePhase, GhostFrame, MinimapTrackRect, ReplayCameraPreset } from './types';
+import {
+  computeMedalTier,
+  getBestMedalKey,
+  getBestTimeKey,
+  getTrackDefinition,
+} from './tracks';
+import {
+  GamePhase,
+  GhostFrame,
+  MedalTier,
+  MinimapTrackRect,
+  ReplayCameraPreset,
+  TrackId,
+  WeatherMode,
+} from './types';
 import { WeatherSystem } from './weather';
 
 // Pre-allocated math helpers (zero GC in render loop)
@@ -50,7 +71,11 @@ export interface DebugGameState {
   score: number;
   combo: number;
   bestCombo: number;
+  trackId: TrackId;
   weather: string;
+  weatherMode: WeatherMode;
+  carPaint: CarPaintId;
+  bestMedal: MedalTier;
   grounded: boolean;
   position: { x: number; y: number; z: number };
   velocity: { x: number; y: number; z: number };
@@ -66,6 +91,12 @@ export interface DebugGameHook {
   exitReplay: () => void;
   enterPhotoMode: () => void;
   exitPhotoMode: () => void;
+  setPhotoDof: (amount: number) => void;
+  setPhotoFov: (fov: number) => void;
+  togglePhotoVignette: () => void;
+  setTrack: (trackId: TrackId) => void;
+  setWeatherMode: (mode: WeatherMode) => void;
+  setCarPaint: (paint: CarPaintId) => void;
   captureScreenshot: () => string | null;
   setSeed: (seed: number) => void;
   getState: () => DebugGameState;
@@ -90,7 +121,7 @@ export class StriderGameEngine {
   private readonly rimLight: THREE.DirectionalLight;
   private readonly envTex: THREE.Texture;
   private readonly textures: ProceduralTextureSet;
-  private readonly level: BuiltLevel;
+  private level: BuiltLevel;
   private readonly staticGrid: StaticColliderGrid;
   private readonly weather: WeatherSystem;
   private readonly playerRig: PlayerRig;
@@ -101,10 +132,11 @@ export class StriderGameEngine {
   private readonly scoring: ScoringManager;
   private readonly ghost: GhostManager;
   private readonly cameraRig: CameraRigController;
+  private readonly dofPost: DofPostProcessor;
 
   private readonly particlesMesh: THREE.InstancedMesh;
   private readonly particles: ParticleSlot[] = [];
-  private readonly staticTrackRects: MinimapTrackRect[] = [];
+  private staticTrackRects: MinimapTrackRect[] = [];
 
   private settings: GameSettings;
   private currentSeed = 0x41504558;
@@ -125,8 +157,14 @@ export class StriderGameEngine {
 
   // Game progression state
   private phase: GamePhase = 'title';
+  private trackId: TrackId = 'canyon';
   private elapsedTime = 0;
   private bestTime: number | null = null;
+  private bestMedal: MedalTier = 'none';
+  private lastLapMedal: MedalTier = 'none';
+  private splitBanner: { gateIndex: number; time: number; delta: number | null } | null = null;
+  private splitBannerTimer = 0;
+  private lastSplitDelta: number | null = null;
   private health = 3;
   private readonly maxHealth = 3;
   private invulnTimer = 0;
@@ -154,6 +192,9 @@ export class StriderGameEngine {
   private replayPreSlowMoSpeed = 1;
   private replayCameraPreset: ReplayCameraPreset = 'auto';
   private replayPhotoMode = false;
+  private photoDof = 0;
+  private photoFov = 62;
+  private photoVignette = false;
   private replaySourcePhase: 'victory' | 'gameover' = 'victory';
   private readonly replaySample: ReplayCarSample = createReplayCarSample();
 
@@ -165,8 +206,6 @@ export class StriderGameEngine {
     this.scoring = new ScoringManager();
 
     try {
-      const saved = localStorage.getItem('apex_strider_best_time');
-      if (saved) this.bestTime = parseFloat(saved);
       const savedCircuits = localStorage.getItem('apex_strider_circuits_completed');
       if (savedCircuits) {
         const parsed = parseInt(savedCircuits, 10);
@@ -193,6 +232,8 @@ export class StriderGameEngine {
     })();
 
     this.settings = loadSettings(this.isSoftwareGl ? 'low' : 'high');
+    this.trackId = this.settings.trackId;
+    this.loadTrackRecords(this.trackId);
 
     // 2. WebGLRenderer setup
     try {
@@ -223,6 +264,7 @@ export class StriderGameEngine {
     // 4. Camera Rig
     this.camera = new THREE.PerspectiveCamera(62, initW / initH, 0.2, 420);
     this.cameraRig = new CameraRigController(this.camera, this.rng);
+    this.dofPost = new DofPostProcessor();
 
     // 5. Studio RoomEnvironment PMREM
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -260,7 +302,7 @@ export class StriderGameEngine {
     // 7. Textures, Level, Broadphase Grid, Weather, Rigs & Controllers
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);
-    this.level = buildLevel(this.textures, this.rng);
+    this.level = buildLevel(this.textures, this.rng, this.trackId);
     this.scene.add(this.level.group);
 
     this.staticGrid = new StaticColliderGrid(this.level.staticColliders);
@@ -273,46 +315,17 @@ export class StriderGameEngine {
       trackMaterial: this.level.trackMaterial,
       rng: this.rng,
     });
+    this.weather.setWeatherMode(this.settings.weatherMode, true);
 
-    this.staticTrackRects = [
-      ...this.level.staticColliders
-        .filter((c) => c.tag === 'ground')
-        .map((c) => ({
-          minX: c.minX,
-          maxX: c.maxX,
-          minZ: c.minZ,
-          maxZ: c.maxZ,
-          kind: 'deck' as const,
-        })),
-      ...this.level.ramps.map((r) => ({
-        minX: r.minX,
-        maxX: r.maxX,
-        minZ: r.minZ,
-        maxZ: r.maxZ,
-        kind: 'ramp' as const,
-      })),
-    ];
-
-    this.hudEmitter.setStaticData({
-      totalLaps: this.totalLaps,
-      totalCheckpoints: this.level.checkpoints.length,
-      totalOrbs: this.level.orbs.length,
-      maxHealth: this.maxHealth,
-      trackRects: this.staticTrackRects,
-      checkpoints: this.level.checkpoints.map((cp, idx) => ({
-        index: cp.index,
-        x: cp.position.x,
-        z: cp.position.z,
-        isFinish: idx === this.level.checkpoints.length - 1,
-      })),
-    });
+    this.publishTrackStaticData();
 
     this.playerRig = createPlayerModel(this.textures.contactShadowMap);
+    this.applyCarPaint(this.settings.carPaint);
     this.scene.add(this.playerRig.root);
 
     this.ghostRig = createGhostCarModel(this.textures.contactShadowMap);
     this.scene.add(this.ghostRig.root);
-    this.ghost = new GhostManager(this.ghostRig);
+    this.ghost = new GhostManager(this.ghostRig, this.trackId);
 
     this.controller = new CharacterController();
     this.controller.rebuildBroadphase(this.level.staticColliders);
@@ -412,6 +425,12 @@ export class StriderGameEngine {
       exitReplay: () => this.exitReplay(),
       enterPhotoMode: () => this.enterPhotoMode(),
       exitPhotoMode: () => this.exitPhotoMode(),
+      setPhotoDof: (amount: number) => this.setPhotoDof(amount),
+      setPhotoFov: (fov: number) => this.setPhotoFov(fov),
+      togglePhotoVignette: () => this.togglePhotoVignette(),
+      setTrack: (trackId: TrackId) => this.setTrack(trackId),
+      setWeatherMode: (mode: WeatherMode) => this.setWeatherMode(mode),
+      setCarPaint: (paint: CarPaintId) => this.setCarPaint(paint),
       captureScreenshot: () => this.captureScreenshot(),
       setSeed: (seed: number) => this.setSeed(seed),
       getState: () => ({
@@ -424,7 +443,11 @@ export class StriderGameEngine {
         score: this.scoring.score,
         combo: this.scoring.combo,
         bestCombo: this.scoring.bestCombo,
+        trackId: this.trackId,
         weather: this.weather.getWeather(),
+        weatherMode: this.weather.getWeatherMode(),
+        carPaint: this.settings.carPaint,
+        bestMedal: this.bestMedal,
         grounded: this.controller.grounded,
         position: {
           x: this.controller.position.x,
@@ -440,6 +463,113 @@ export class StriderGameEngine {
         speed: Math.hypot(this.controller.velocity.x, this.controller.velocity.z),
       }),
     };
+  }
+
+  private loadTrackRecords(trackId: TrackId): void {
+    this.bestTime = null;
+    this.bestMedal = 'none';
+    try {
+      const saved = localStorage.getItem(getBestTimeKey(trackId));
+      if (saved) {
+        const parsed = parseFloat(saved);
+        if (Number.isFinite(parsed) && parsed > 0) this.bestTime = parsed;
+      }
+      const savedMedal = localStorage.getItem(getBestMedalKey(trackId));
+      if (savedMedal === 'gold' || savedMedal === 'silver' || savedMedal === 'bronze') {
+        this.bestMedal = savedMedal;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private publishTrackStaticData(): void {
+    const def = getTrackDefinition(this.trackId);
+    this.staticTrackRects = [
+      ...this.level.staticColliders
+        .filter((c) => c.tag === 'ground')
+        .map((c) => ({
+          minX: c.minX,
+          maxX: c.maxX,
+          minZ: c.minZ,
+          maxZ: c.maxZ,
+          kind: 'deck' as const,
+        })),
+      ...this.level.ramps.map((r) => ({
+        minX: r.minX,
+        maxX: r.maxX,
+        minZ: r.minZ,
+        maxZ: r.maxZ,
+        kind: 'ramp' as const,
+      })),
+    ];
+
+    this.hudEmitter.setStaticData({
+      trackId: this.trackId,
+      trackName: def.name,
+      medalTargets: { ...def.medals },
+      totalLaps: this.totalLaps,
+      totalCheckpoints: this.level.checkpoints.length,
+      totalOrbs: this.level.orbs.length,
+      maxHealth: this.maxHealth,
+      trackRects: this.staticTrackRects,
+      checkpoints: this.level.checkpoints.map((cp, idx) => ({
+        index: cp.index,
+        x: cp.position.x,
+        z: cp.position.z,
+        isFinish: idx === this.level.checkpoints.length - 1,
+      })),
+    });
+  }
+
+  private applyCarPaint(paintId: CarPaintId): void {
+    const preset = getCarPaintPreset(paintId);
+    this.playerRig.paintMat.color.setHex(preset.hex);
+    this.playerRig.paintMat.roughness = preset.roughness;
+    this.playerRig.paintMat.metalness = preset.metalness;
+    this.playerRig.paintMat.clearcoat = preset.clearcoat;
+    this.playerRig.paintMat.needsUpdate = true;
+  }
+
+  public setCarPaint(paintId: CarPaintId): void {
+    this.settings = { ...this.settings, carPaint: paintId };
+    saveSettings(this.settings);
+    this.applyCarPaint(paintId);
+    this.emitHud();
+  }
+
+  public setWeatherMode(mode: WeatherMode): void {
+    this.settings = { ...this.settings, weatherMode: mode };
+    saveSettings(this.settings);
+    this.weather.setWeatherMode(mode, this.phase === 'title' || this.phase === 'countdown');
+    this.emitHud();
+  }
+
+  public setTrack(trackId: TrackId): void {
+    if (trackId === this.trackId) return;
+    this.trackId = trackId;
+    this.settings = { ...this.settings, trackId };
+    saveSettings(this.settings);
+
+    this.scene.remove(this.level.group);
+    this.level.dispose();
+
+    this.level = buildLevel(this.textures, this.rng, trackId);
+    this.scene.add(this.level.group);
+    this.staticGrid.rebuild(this.level.staticColliders);
+    this.controller.rebuildBroadphase(this.level.staticColliders);
+    this.weather.setTrackMaterial(this.level.trackMaterial);
+
+    this.loadTrackRecords(trackId);
+    this.ghost.setTrack(trackId);
+    this.publishTrackStaticData();
+
+    if (this.phase === 'replay') {
+      this.replayPhotoMode = false;
+      this.phase = 'title';
+    }
+    this.resetRunState();
+    this.emitHud();
   }
 
   public setSeed(seed: number): void {
@@ -462,12 +592,21 @@ export class StriderGameEngine {
     };
     saveSettings(this.settings);
     this.applySettings(this.settings);
+    this.emitHud();
   }
 
   private applySettings(s: GameSettings): void {
     this.input.setKeyBindings(s.keybindings);
     this.audio.setVolumes(s.masterVolume, s.musicVolume, s.sfxVolume);
     this.cameraRig.reduceMotion = s.reduceMotion;
+    this.applyCarPaint(s.carPaint);
+    this.weather.setWeatherMode(
+      s.weatherMode,
+      this.phase === 'title' || this.phase === 'paused' || this.phase === 'countdown',
+    );
+    if (s.trackId !== this.trackId && this.level) {
+      this.setTrack(s.trackId);
+    }
 
     const dpr = window.devicePixelRatio || 1;
     if (this.isSoftwareGl || s.quality === 'low') {
@@ -530,7 +669,9 @@ export class StriderGameEngine {
         : this.settings.quality === 'medium'
           ? 1.5
           : 2;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    const effectiveDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    this.renderer.setPixelRatio(effectiveDpr);
+    this.dofPost.setSize(w, h, effectiveDpr);
   };
 
   public setVirtualInput(x: number, z: number): void {
@@ -620,6 +761,9 @@ export class StriderGameEngine {
     this.replayPreSlowMoSpeed = 1;
     this.replayCameraPreset = 'auto';
     this.replayPhotoMode = false;
+    this.photoDof = 0;
+    this.photoFov = 62;
+    this.photoVignette = false;
     this.phase = 'replay';
     this.lastTime = performance.now();
 
@@ -640,6 +784,9 @@ export class StriderGameEngine {
   public exitReplay(): void {
     if (this.phase !== 'replay') return;
     this.replayPhotoMode = false;
+    this.photoDof = 0;
+    this.photoFov = 62;
+    this.photoVignette = false;
     this.phase = this.replaySourcePhase;
     this.cameraRig.restoreGameplayFov();
     this.input.clearAll();
@@ -653,6 +800,9 @@ export class StriderGameEngine {
     if (this.phase !== 'replay') return;
     this.replayPaused = true;
     this.replayPhotoMode = true;
+    this.photoDof = 0;
+    this.photoVignette = false;
+    this.photoFov = Math.round(THREE.MathUtils.clamp(this.camera.fov, 28, 105));
     this.input.clearAll();
     this.emitHud();
   }
@@ -660,14 +810,65 @@ export class StriderGameEngine {
   public exitPhotoMode(): void {
     if (this.phase !== 'replay' || !this.replayPhotoMode) return;
     this.replayPhotoMode = false;
+    this.photoDof = 0;
+    this.photoVignette = false;
     this.input.clearAll();
     this.emitHud();
   }
 
+  public setPhotoDof(amount: number): void {
+    if (!Number.isFinite(amount)) return;
+    this.photoDof = THREE.MathUtils.clamp(amount, 0, 1);
+    this.emitHud();
+  }
+
+  public setPhotoFov(fov: number): void {
+    if (!Number.isFinite(fov)) return;
+    this.photoFov = Math.round(THREE.MathUtils.clamp(fov, 28, 105));
+    if (this.phase === 'replay' && this.replayPhotoMode) {
+      this.camera.fov = this.photoFov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.emitHud();
+  }
+
+  public togglePhotoVignette(): void {
+    if (this.phase !== 'replay' || !this.replayPhotoMode) return;
+    this.photoVignette = !this.photoVignette;
+    this.emitHud();
+  }
+
+  private renderFrame(): void {
+    if (
+      this.phase === 'replay' &&
+      this.replayPhotoMode &&
+      (this.photoDof > 0.001 || this.photoVignette)
+    ) {
+      const focusDistance = Math.max(
+        1.5,
+        Math.hypot(
+          this.camera.position.x - this.replaySample.x,
+          this.camera.position.y - (this.replaySample.y + 0.75),
+          this.camera.position.z - this.replaySample.z,
+        ),
+      );
+      this.dofPost.render(
+        this.renderer,
+        this.scene,
+        this.camera,
+        focusDistance,
+        this.photoDof,
+        this.photoVignette,
+      );
+      return;
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
   public captureScreenshot(): string | null {
     if (this.disposed) return null;
-    // Synchronously render immediately before reading the WebGL drawing buffer
-    this.renderer.render(this.scene, this.camera);
+    // Synchronously render (including DoF/FOV when active) before reading the WebGL drawing buffer
+    this.renderFrame();
     const dataUrl = this.renderer.domElement.toDataURL('image/png');
     if (typeof document !== 'undefined') {
       const link = document.createElement('a');
@@ -789,6 +990,7 @@ export class StriderGameEngine {
   }
 
   private resetRunState(): void {
+    const def = getTrackDefinition(this.trackId);
     this.elapsedTime = 0;
     this.simTime = 0;
     this.accumulator = 0;
@@ -799,7 +1001,11 @@ export class StriderGameEngine {
     this.currentLap = 1;
     this.checkpointIndex = 0;
     this.orbsCollected = 0;
-    this.currentSector = 'SECTOR 1 · START PLAZA';
+    this.currentSector = `SECTOR 1 · ${def.name.toUpperCase()}`;
+    this.splitBanner = null;
+    this.splitBannerTimer = 0;
+    this.lastSplitDelta = null;
+    this.lastLapMedal = 'none';
     this.stepVisualOffsetY = 0;
     this.countdownTimer = 0;
     this.countdownLastStep = 3;
@@ -808,7 +1014,7 @@ export class StriderGameEngine {
     this.scoring.reset();
     this.cameraRig.reset();
 
-    const spawnPos = new THREE.Vector3(0, 0.25, 12);
+    const spawnPos = new THREE.Vector3(def.spawn.x, def.spawn.y, def.spawn.z);
     this.controller.reset(spawnPos, Math.PI);
     this.prevPlayerPos.copy(spawnPos);
     this.currPlayerPos.copy(spawnPos);
@@ -1025,8 +1231,35 @@ export class StriderGameEngine {
         mat.color.setHex(0x22c55e);
         mat.emissive.setHex(0x16a34a);
 
+        // Record live sector split delta vs best lap ghost
+        const splitRec = this.ghost.recordGateSplit(i, cp.sectorName);
+        this.splitBanner = {
+          gateIndex: splitRec.gateIndex,
+          time: splitRec.time,
+          delta: splitRec.delta,
+        };
+        this.splitBannerTimer = 2.6;
+        this.lastSplitDelta = splitRec.delta;
+
         if (i === this.level.checkpoints.length - 1) {
           this.ghost.finalizeLap(this.controller, this.playerRig);
+          const lapMedal = computeMedalTier(this.ghost.lastCompletedLapTime, this.trackId);
+          this.lastLapMedal = lapMedal;
+          const rankOrder: Record<MedalTier, number> = {
+            none: 0,
+            bronze: 1,
+            silver: 2,
+            gold: 3,
+          };
+          if (rankOrder[lapMedal] > rankOrder[this.bestMedal]) {
+            this.bestMedal = lapMedal;
+            try {
+              localStorage.setItem(getBestMedalKey(this.trackId), lapMedal);
+            } catch {
+              // Ignore storage errors
+            }
+          }
+
           this.circuitsCompleted++;
           try {
             localStorage.setItem('apex_strider_circuits_completed', String(this.circuitsCompleted));
@@ -1043,7 +1276,7 @@ export class StriderGameEngine {
             if (this.bestTime === null || this.elapsedTime < this.bestTime) {
               this.bestTime = this.elapsedTime;
               try {
-                localStorage.setItem('apex_strider_best_time', this.bestTime.toFixed(2));
+                localStorage.setItem(getBestTimeKey(this.trackId), this.bestTime.toFixed(2));
               } catch {
                 // Ignore storage errors
               }
@@ -1056,6 +1289,7 @@ export class StriderGameEngine {
         } else {
           this.audio.playCheckpoint();
           this.spawnBurst(cp.position, 0x22c55e, 18, 7.5);
+          this.emitHud();
         }
       }
     }
@@ -1216,6 +1450,14 @@ export class StriderGameEngine {
       this.cameraRig.boostFovTimer = Math.max(0, this.cameraRig.boostFovTimer - dt);
     }
 
+    if (this.splitBannerTimer > 0) {
+      this.splitBannerTimer = Math.max(0, this.splitBannerTimer - dt);
+      if (this.splitBannerTimer === 0) {
+        this.splitBanner = null;
+        this.emitHud();
+      }
+    }
+
     if (this.scoring.updateTimers(dt)) {
       this.emitHud();
     }
@@ -1373,7 +1615,12 @@ export class StriderGameEngine {
       this.playerRig.taillightMat.emissiveIntensity = 1.6;
     }
 
-    this.sunLight.position.set(pos.x + 24, pos.y + 38, pos.z + 20);
+    if (this.weather.getWeather() === 'sunset') {
+      // Lower golden-hour sun angle for dramatic long canyon & monolith shadows
+      this.sunLight.position.set(pos.x + 42, pos.y + 16, pos.z - 28);
+    } else {
+      this.sunLight.position.set(pos.x + 24, pos.y + 38, pos.z + 20);
+    }
     this.sunLight.target.position.copy(pos);
   }
 
@@ -1442,7 +1689,11 @@ export class StriderGameEngine {
     this.playerRig.headlightMat.emissive.setHex(0xf8fafc);
     this.playerRig.taillightMat.emissiveIntensity = 1.6;
 
-    this.sunLight.position.set(sample.x + 24, sample.y + 38, sample.z + 20);
+    if (this.weather.getWeather() === 'sunset') {
+      this.sunLight.position.set(sample.x + 42, sample.y + 16, sample.z - 28);
+    } else {
+      this.sunLight.position.set(sample.x + 24, sample.y + 38, sample.z + 20);
+    }
     this.sunLight.target.position.set(sample.x, sample.y, sample.z);
     void dt;
   }
@@ -1458,12 +1709,20 @@ export class StriderGameEngine {
 
     this.hudEmitter.publish({
       phase: this.phase,
+      trackId: this.trackId,
+      weatherMode: this.settings.weatherMode,
       elapsedTime: this.elapsedTime,
       bestTime: this.bestTime,
       bestLapTime: this.ghost.bestLapGhost ? this.ghost.bestLapGhost.lapTime : null,
       bestRunLapTime: this.ghost.bestRunLapTime,
       lastCompletedLapTime: this.ghost.lastCompletedLapTime,
+      bestMedal: this.bestMedal,
+      lastLapMedal: this.lastLapMedal,
       currentLapTime: this.ghost.lapElapsedTime,
+      splitBanner: this.splitBanner,
+      lastSplitDelta: this.lastSplitDelta,
+      currentLapSplits: this.ghost.currentLapSplits,
+      bestRunLapSplits: this.ghost.bestRunLapSplits,
       speed: Math.round(speed * 3.6),
       currentLap: this.currentLap,
       circuitsCompleted: this.circuitsCompleted,
@@ -1495,6 +1754,9 @@ export class StriderGameEngine {
       replaySpeed: this.replaySpeed,
       replayCameraPreset: this.replayCameraPreset,
       replayPhotoMode: this.replayPhotoMode,
+      photoDof: this.photoDof,
+      photoFov: this.photoFov,
+      photoVignette: this.photoVignette,
       minimap: {
         playerX: mapX,
         playerZ: mapZ,
@@ -1675,6 +1937,7 @@ export class StriderGameEngine {
         qHeld,
         eHeld,
         this.replayPhotoMode,
+        this.replayPhotoMode ? this.photoFov : null,
       );
     } else {
       this.cameraRig.update(
@@ -1690,7 +1953,7 @@ export class StriderGameEngine {
       );
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
     this.scheduleNextFrame();
   };
 
@@ -1753,6 +2016,7 @@ export class StriderGameEngine {
     this.envTex.dispose();
     this.particlesMesh.geometry.dispose();
     (this.particlesMesh.material as THREE.Material).dispose();
+    this.dofPost.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement) {
       this.renderer.domElement.parentElement.removeChild(this.renderer.domElement);
