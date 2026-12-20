@@ -2,6 +2,7 @@
 
 > **Prepared for:** Engineering Team Lead  
 > **Project:** Apex Strider 3D (`Canyon Skyway Trials`)  
+> **Play Live:** [https://apex-strider-3d.ai.studio/](https://apex-strider-3d.ai.studio/)  
 > **Runtime:** Full-Stack TypeScript SPA + Express API (`0.0.0.0:3000`)
 
 ---
@@ -20,6 +21,7 @@ Every core gameplay loop, procedural 3D asset pipeline, spring-damped vehicle ri
 
 ![Apex Strider 3D Gameplay Demo](docs/media/gameplay-demo.gif)
 
+- **Play Live:** [https://apex-strider-3d.ai.studio/](https://apex-strider-3d.ai.studio/)
 - **Full HD Video Recording (H.264 MP4, 1280×720):** [`docs/media/gameplay-demo.mp4`](docs/media/gameplay-demo.mp4)
 
 ### Captured Application Screens
